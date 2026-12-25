@@ -1,267 +1,127 @@
-# tysoncloud-cli
+# tysoncloud
 
-A personal CLI tool for managing tysoncloud infrastructure and homelab resources. Built for my own use, not intended as a general-purpose tool.
+The command line for [TYSONCLOUD](https://tysoncloud.tysonjenkins.dev). It does
+what the dashboard does, as you, through the public API.
 
-## Overview
+(The operator tool that used to live here is now `tysoncloud-migrate` in the
+`tysoncloud-services` repo.)
 
-`tysoncloud-cli` manages the lifecycle of tysoncloud infrastructure: pulling remote state from Supabase, deploying services to Kubernetes, managing local server records, and migrating legacy deployment data to the current schema.
+## Install
 
-## Architecture
+Needs Go 1.26 or newer.
 
-tysoncloud-cli sits between two data sources and one deployment target:
-
-- **Supabase** is the source of truth for remote infra state - projects, services, environment variables, and volumes all live here.
-- **SQLite** is a local database for homelab server records that are managed directly by the CLI and have no Supabase equivalent.
-- **Kubernetes** is the deployment target. The CLI talks directly to the cluster via `client-go` using the kubeconfig at `$KUBECONFIG`.
-
-```
-                        ┌─────────────────┐
-                        │    Supabase     │
-                        │  (remote state) │
-                        └────────┬────────┘
-                                 │ pull / migrate
-                                 ▼
-┌──────────────┐        ┌─────────────────┐        ┌─────────────────┐
-│    SQLite    │◄──────►│ tysoncloud-cli  │───────►│   Kubernetes    │
-│ (local only) │        └────────┬────────┘        │    Cluster      │
-└──────────────┘                 │                  └─────────────────┘
-                                 │ read/write
-                                 ▼
-                        ┌─────────────────┐
-                        │   diff.txt      │
-                        │  (local state   │
-                        │   snapshot)     │
-                        └─────────────────┘
+```sh
+go build -o bin/tysoncloud ./cmd/tysoncloud
 ```
 
-### Diff/State File Mechanism
+`tysoncloud login` needs the client ID and URL of a Clerk OAuth application.
+Both are public. Compile them in:
 
-The `pull` command uses a file-based diffing system to determine what has changed in remote infra since the last run. On each pull:
+```sh
+pkg=github.com/timmyjinks/tysoncloud-cli/internal/config
+go build -o bin/tysoncloud -ldflags "\
+  -X $pkg.Version=v0.1.0 \
+  -X $pkg.DefaultClerkClientID=<client id> \
+  -X $pkg.DefaultClerkURL=https://<clerk frontend url>" ./cmd/tysoncloud
+```
 
-1. The full current state is fetched from Supabase (projects, services, environments, volumes).
-2. That state is serialized into a flat text representation where each line is a resource entry.
-3. The serialized state is compared against `~/.local/share/tysoncloud/diff.txt`, which holds the last known pulled state.
-4. Lines present in the old file but not the new are treated as deletions. Lines present in the new file but not the old are treated as additions.
-5. Kubernetes resources are created or destroyed accordingly, then `diff.txt` is updated to reflect the new state.
+or set `TYSONCLOUD_CLERK_CLIENT_ID` and `TYSONCLOUD_CLERK_URL` when you log in.
 
-If any resources fail to create or destroy, they are excluded from the updated `diff.txt` so the next pull will retry them.
+The Clerk application must be public, require PKCE, issue JWT access tokens,
+have the redirect URI `http://127.0.0.1/callback`, and allow the scopes
+`openid profile email offline_access`. `login --device` also needs the device
+authorization grant turned on.
 
-Using `--force` skips the diff entirely and redeploys all resources from the current Supabase state.
+## Quick start
 
-### Kubernetes Resources
-
-Each service deployed by the CLI results in the following Kubernetes resources being created or updated via server-side apply:
-
-| Resource | Description |
-|---|---|
-| `Namespace` | Created per project, labelled `managed-by: tysoncloud` |
-| `NetworkPolicy` | Restricts ingress/egress per namespace - allows intra-namespace traffic, gateway ingress from `tc-system`, and egress on DNS (53), HTTP (80), and HTTPS (443) |
-| `StatefulSet` | Runs the service container with CPU/memory limits and optional volume mounts |
-| `Secret` | Holds environment variables for the service, injected via `envFrom` |
-| `PersistentVolumeClaim` | Provisioned via the StatefulSet volume claim template if a volume is configured |
-| `Service` | ClusterIP service mapping port 80 to the container port |
-| `HorizontalPodAutoscaler` | Scales the StatefulSet between 1-10 replicas based on CPU utilization (target 50%) |
-| `HTTPRoute` | Gateway API route pointing to `tysoncloud-gateway` in `tc-system`, routing the public domain to the service |
-
----
-
-## Requirements
-
-- Go 1.25+
-- SQLite (via `go-sqlite3`, requires CGO)
-- A running Kubernetes cluster with a valid kubeconfig
-- A Supabase project
-
-## Environment Variables
-
-| Variable | Description |
-|---|---|
-| `SUPABASE_URL` | Your Supabase project URL |
-| `SUPABASE_API_KEY` | Your Supabase API key |
-| `KUBECONFIG` | Path to your kubeconfig file |
-
-## Build
-
-```bash
-go build -o tysoncloud ./cmd/cli
+```sh
+tysoncloud login
+tysoncloud projects create demo
+tysoncloud projects use demo
+tysoncloud services create web --image nginx:latest --port 80 --env LOG_LEVEL=info
+tysoncloud services edit web --image nginx:1.29    # everything else stays the same
+tysoncloud services logs web
 ```
 
 ## Commands
 
-### `pull`
-
-Fetches the current infra state from Supabase and reconciles it against the last known local state (stored at `~/.local/share/tysoncloud/diff.txt`). Creates and destroys Kubernetes resources (namespaces, stateful sets, services, HPAs, HTTP routes, secrets, network policies) to match remote state.
-
-```bash
-tysoncloud pull
-```
-
-Use `--force` / `-f` to redeploy all resources regardless of diff:
-
-```bash
-tysoncloud pull --force
-```
-
----
-
-### `migrate`
-
-Migrates legacy deployment records from the old `deployments` table into the current `projects` + `services` schema in Supabase. Only processes entries with `type = "docker"` and skips anything already present in the new schema.
-
-```bash
-tysoncloud migrate
-```
-
----
-
-### `ping`
-
-Pings a server by name (looked up from the local SQLite database) to check reachability. Supports shell autocompletion for server names.
-
-```bash
-tysoncloud ping <name>
-```
-
----
-
-### `get`
-
-Fetches and displays resources.
-
-```bash
-# List all servers
-tysoncloud get servers
-
-# Get a specific server
-tysoncloud get servers <name>
-
-# List all projects (from Supabase)
-tysoncloud get projects
-```
-
----
-
-### `add`
-
-Adds a new server record to the local SQLite database. Address must be a valid IPv4 address.
-
-```bash
-tysoncloud add server <name> <address> [--description <desc>]
-```
-
----
-
-### `update`
-
-Updates an existing server record in the local SQLite database. All flags are optional, only provided fields are updated.
-
-```bash
-tysoncloud update server <name> [--name <new-name>] [--description <desc>] [--addr <address>]
-```
-
----
-
-### `delete`
-
-Deletes resources.
-
-```bash
-# Delete a server from the local database
-tysoncloud delete server <name>
-
-# Delete a deployment namespace from Kubernetes
-tysoncloud delete deployment <namespace> <name>
-```
-
----
-
-## Storage
-
-- **Local server records** - SQLite database at `/var/lib/tysoncloud/servers.db`
-- **Remote infra state** - Supabase (projects, services, environments, volumes, deployments)
-- **Diff state file** - `~/.local/share/tysoncloud/diff.txt` (tracks last known pulled state)
-
-## Database Schema
-
-### SQLite (local - `/var/lib/tysoncloud/servers.db`)
-
-**`servers`** - Homelab server records managed via the CLI.
-
-| Field | Description |
+| Group | Commands |
 |---|---|
-| `id` | UUID primary key |
-| `name` | Unique human-readable name |
-| `description` | Optional description |
-| `addr` | Unique IPv4 address |
+| Login | `login [--device] [--no-browser]`, `logout`, `whoami` |
+| `projects` | `list`, `get`, `create`, `edit`, `delete`, `use` |
+| `services` | `list`, `get`, `create`, `edit`, `delete`, `logs` |
+| `github` | `status`, `repos` |
+| `github services` | `list`, `get`, `create`, `edit`, `delete`, `redeploy`, `logs` |
+| `databases` | `list`, `get`, `create`, `edit`, `delete` |
+| `volumes` | `get`, `attach`, `detach` |
+| `config` | `init`, `validate`, `apply` |
 
-### Supabase (remote)
+- The project comes from `--project`, then `TYSONCLOUD_PROJECT`, then
+  `projects use`.
+- Projects, services and databases can be given by name or ID.
+- `--json` prints JSON. Data goes to stdout and messages to stderr, and `create`
+  prints the new ID, so `id=$(tysoncloud services create ...)` works.
+- Deleting, detaching a volume and `config apply` ask first. Scripts need
+  `--yes`.
+- `get` hides environment values and database credentials unless you pass
+  `--show-secrets`.
+- `--env-file` takes `KEY=value` lines. Blank lines and `#` comments are skipped,
+  and one pair of quotes around a value is removed. Values can't contain line
+  breaks.
 
-**`projects`** - Top-level grouping for services, mapped to a Kubernetes namespace.
+## Config file
 
-| Field | Description |
+`tysoncloud config init` writes an example `tysoncloud.toml`:
+
+```toml
+[[services]]
+name = "web"
+image = "myorg/web:latest"
+port = 3000
+
+  [services.volume]
+  mount_path = "/data"
+  storage_gb = 10
+
+[[databases]]
+name = "primary"
+engine = "postgres"
+storage_gb = 20
+```
+
+`config apply` **only creates**. It never updates or deletes, and it stops
+without changing anything if a name in the file already exists in the project.
+
+## Where your login is kept
+
+In the OS keychain: Keychain on macOS, Credential Manager on Windows, Secret
+Service on Linux. If there isn't one, it goes in
+`~/.config/tysoncloud/credentials.json`, readable only by you, with a warning.
+`logout` revokes the login at Clerk and removes it from this machine.
+
+## Environment variables
+
+| Variable | Purpose |
 |---|---|
-| `id` | UUID primary key |
-| `user_id` | Owning user |
-| `namespace` | Kubernetes namespace name |
-| `name` | Project name |
-| `created_at` | Creation timestamp |
+| `TYSONCLOUD_TOKEN` | Use this access token instead of the stored login |
+| `TYSONCLOUD_PROJECT` | Project name or ID |
+| `TYSONCLOUD_API_URL` | API URL, default `https://tysoncloud-api.tysonjenkins.dev` |
+| `TYSONCLOUD_CLERK_CLIENT_ID`, `TYSONCLOUD_CLERK_URL` | Clerk application used by `login` |
 
-**`services`** - Individual services belonging to a project.
+## Shell completion
 
-| Field | Description |
-|---|---|
-| `id` | UUID primary key |
-| `project_id` | Reference to parent project |
-| `name` | Service name |
-| `resource_name` | Kubernetes resource name |
-| `status` | Current service status |
-| `url` | Internal URL |
-| `public_domain` | Public-facing hostname (used for HTTPRoute) |
-| `private_domain` | Internal domain |
-| `port` | Container port |
-| `image` | Docker image |
-| `created_at` | Creation timestamp |
+```sh
+source <(tysoncloud completion zsh)   # or bash, fish, powershell
+```
 
-**`environments`** - Key/value environment variables scoped to a service. Deployed as Kubernetes secrets.
+`tysoncloud completion zsh --help` shows how to make it permanent.
 
-| Field | Description |
-|---|---|
-| `id` | UUID primary key |
-| `service_id` | Reference to parent service |
-| `key` | Environment variable name |
-| `val` | Environment variable value |
-| `secret_id` | Optional reference to an external secret |
-| `created_at` | Creation timestamp |
+## Development
 
-**`volumes`** - Persistent volume configuration for a service.
+```sh
+go vet ./...
+go test -race ./...
+```
 
-| Field | Description |
-|---|---|
-| `id` | UUID primary key |
-| `service_id` | Reference to parent service |
-| `name` | Volume name |
-| `storage_gb` | Requested storage in gigabytes |
-| `mount_path` | Mount path inside the container |
-| `created_at` | Creation timestamp |
-
-**`deployments`** *(legacy)* - Old schema used prior to `projects`/`services`. Only referenced by `migrate`.
-
-| Field | Description |
-|---|---|
-| `id` | UUID primary key |
-| `container_id` | Associated container ID |
-| `user_id` | Owning user |
-| `name` | Deployment name |
-| `url` | Service URL |
-| `source` | Docker image source |
-| `status` | Deployment status |
-| `type` | Deployment type - only `"docker"` entries are migrated |
-| `volume` | Volume reference |
-| `created_at` | Creation timestamp |
-
----
-
-## Notes
-
-- Shell autocompletion is supported for commands that accept server or resource names.
-- The `pull` command runs creates and destroys concurrently where possible.
+Tests run against fakes in `internal/apitest` and `internal/clerktest`, and never
+touch the real API, Clerk or your keychain.
