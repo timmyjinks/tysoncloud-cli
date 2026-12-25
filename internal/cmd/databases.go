@@ -1,0 +1,199 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+
+	"github.com/spf13/cobra"
+
+	"github.com/timmyjinks/tysoncloud-cli/internal/api"
+	"github.com/timmyjinks/tysoncloud-cli/internal/output"
+)
+
+// unsetStorageGB is what the API provisions when a database has no size.
+const unsetStorageGB = 5
+
+func (a *app) databasesCmd() *cobra.Command {
+	c := group("databases", "Manage databases",
+		a.databasesList(), a.databasesGet(), a.databasesCreate(), a.databasesEdit(), a.databasesDelete())
+	c.Aliases = []string{"database", "db"}
+	return c
+}
+
+func (a *app) findDatabase(ctx context.Context, ref string) (*api.Client, api.Database, error) {
+	client, project, err := a.inProject(ctx)
+	if err != nil {
+		return nil, api.Database{}, err
+	}
+	databases, err := client.Databases(ctx, project.ID)
+	if err != nil {
+		return nil, api.Database{}, err
+	}
+	database, err := resolve("database", ref, databases, databaseKey)
+	database.ProjectID = project.ID
+	return client, database, err
+}
+
+func (a *app) databasesList() *cobra.Command {
+	return &cobra.Command{
+		Use:   "list",
+		Short: "List databases",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			client, project, err := a.inProject(cmd.Context())
+			if err != nil {
+				return err
+			}
+			databases, err := client.Databases(cmd.Context(), project.ID)
+			if err != nil {
+				return err
+			}
+			return table(a, databases, []string{"NAME", "ENGINE", "STORAGE", "ID"}, func(d api.Database) []string {
+				return []string{d.Name, d.Engine, gigabytes(d.StorageGB), d.ID}
+			})
+		},
+	}
+}
+
+func gigabytes(n int) string { return strconv.Itoa(n) + " GB" }
+
+func (a *app) databasesGet() *cobra.Command {
+	var show bool
+	cmd := &cobra.Command{
+		Use:   "get <database>",
+		Short: "Show a database and its connection details",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, found, err := a.findDatabase(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			d, err := client.Database(cmd.Context(), found.ID)
+			if err != nil {
+				return err
+			}
+			d.Env = maskEnv(d.Env, show)
+			if a.json {
+				return output.JSON(a.out, d)
+			}
+			if err := output.Fields(a.out,
+				[2]string{"Name", d.Name}, [2]string{"ID", d.ID}, [2]string{"Engine", d.Engine},
+				[2]string{"Storage", gigabytes(d.StorageGB)},
+				[2]string{"Private domain", d.InternalDomain}, [2]string{"Port", strconv.Itoa(d.Port)},
+			); err != nil {
+				return err
+			}
+			a.printEnv("Credentials", d.Env)
+			return nil
+		},
+	}
+	showSecretsFlag(cmd, &show)
+	return cmd
+}
+
+func (a *app) databasesCreate() *cobra.Command {
+	var engine string
+	var storage int
+	cmd := &cobra.Command{
+		Use:   "create <name>",
+		Short: "Create a database and print its ID",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := requireName(args[0]); err != nil {
+				return err
+			}
+			if storage < 1 {
+				return errors.New("--storage must be 1 or more")
+			}
+			ctx := cmd.Context()
+			client, project, err := a.inProject(ctx)
+			if err != nil {
+				return err
+			}
+			return create(a, "database", args[0],
+				func() ([]api.Database, error) { return client.Databases(ctx, project.ID) }, databaseKey,
+				func() error {
+					return client.CreateDatabase(ctx, project.ID, api.DatabaseSpec{Name: args[0], Engine: engine, StorageGB: storage})
+				})
+		},
+	}
+	cmd.Flags().StringVar(&engine, "engine", "postgres", "database engine")
+	cmd.Flags().IntVar(&storage, "storage", 0, "storage in GB")
+	_ = cmd.MarkFlagRequired("storage")
+	return cmd
+}
+
+func (a *app) databasesEdit() *cobra.Command {
+	var name string
+	var storage int
+	cmd := &cobra.Command{
+		Use:   "edit <database>",
+		Short: "Rename a database or give it more storage",
+		Long:  "Rename a database or give it more storage. The engine can't be changed, and storage can't shrink.",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			changed := cmd.Flags().Changed
+			if !changed("name") && !changed("storage") {
+				return errNothingToChange
+			}
+			client, found, err := a.findDatabase(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+
+			// The API needs all three fields every time.
+			spec := api.DatabaseSpec{Name: found.Name, Engine: found.Engine, StorageGB: found.StorageGB}
+			if changed("name") {
+				if err := requireName(name); err != nil {
+					return err
+				}
+				spec.Name = name
+			}
+			if changed("storage") {
+				size := found.StorageGB
+				if size <= 0 {
+					size = unsetStorageGB
+				}
+				if storage < size {
+					return fmt.Errorf("storage can't shrink; this database has %s", gigabytes(size))
+				}
+				spec.StorageGB = storage
+			}
+			if err := client.UpdateDatabase(cmd.Context(), found.ProjectID, found.ID, spec); err != nil {
+				return err
+			}
+			a.message("Updated database %q.", spec.Name)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&name, "name", "", "new name")
+	cmd.Flags().IntVar(&storage, "storage", 0, "storage in GB")
+	return cmd
+}
+
+func (a *app) databasesDelete() *cobra.Command {
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "delete <database>",
+		Short: "Delete a database and its data",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, database, err := a.findDatabase(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if err := a.confirm(yes, fmt.Sprintf("Delete database %q (%s) and all its data?", database.Name, database.ID)); err != nil {
+				return err
+			}
+			if err := client.DeleteDatabase(cmd.Context(), database.ProjectID, database.ID); err != nil {
+				return err
+			}
+			a.message("Deleted database %q.", database.Name)
+			return nil
+		},
+	}
+	yesFlag(cmd, &yes)
+	return cmd
+}
