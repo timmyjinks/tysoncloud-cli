@@ -1,22 +1,24 @@
-name: Go
+name: CI
 
 on: [push]
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        go-version: ["1.25.x"]
+permissions:
+  contents: read
 
+jobs:
+  test:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Setup Go ${{ matrix.go-version }}
-        uses: actions/setup-go@v5
+      - uses: actions/setup-go@v5
         with:
-          go-version: ${{ matrix.go-version }}
-      - name: Build Go project
-        run: go build ./cmd/cli
-
-      - name: Test Go project
-        run: go test ./...
+          go-version-file: go.mod
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - run: go build -o bin/tysoncloud ./cmd/tysoncloud
+      - name: Build for macOS and Windows
+        run: |
+          GOOS=darwin go build -o /dev/null ./cmd/tysoncloud
+          GOOS=windows go build -o /dev/null ./cmd/tysoncloud
