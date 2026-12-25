@@ -61,9 +61,10 @@ func (a *app) servicesList() *cobra.Command {
 func (a *app) servicesGet() *cobra.Command {
 	var show bool
 	cmd := &cobra.Command{
-		Use:   "get <service>",
-		Short: "Show a service",
-		Args:  cobra.ExactArgs(1),
+		Use:               "get <service>",
+		Short:             "Show a service",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeServices,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, found, err := a.findService(cmd.Context(), args[0])
 			if err != nil {
@@ -155,9 +156,10 @@ func (a *app) servicesEdit() *cobra.Command {
 		env         envFlags
 	)
 	cmd := &cobra.Command{
-		Use:   "edit <service>",
-		Short: "Change a service; anything you don't mention stays the same",
-		Args:  cobra.ExactArgs(1),
+		Use:               "edit <service>",
+		Short:             "Change a service; anything you don't mention stays the same",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeServices,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			changed := cmd.Flags().Changed
 			if !changed("name") && !changed("image") && !changed("port") && !domain.used(cmd) && !env.used() {
@@ -228,9 +230,10 @@ func (a *app) servicesEdit() *cobra.Command {
 func (a *app) servicesDelete() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:   "delete <service>",
-		Short: "Delete a service and its volume",
-		Args:  cobra.ExactArgs(1),
+		Use:               "delete <service>",
+		Short:             "Delete a service and its volume",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeServices,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, service, err := a.findService(cmd.Context(), args[0])
 			if err != nil {
@@ -252,10 +255,11 @@ func (a *app) servicesDelete() *cobra.Command {
 
 func (a *app) servicesLogs() *cobra.Command {
 	return &cobra.Command{
-		Use:   "logs <service>",
-		Short: "Follow a service's logs",
-		Long:  logsHelp,
-		Args:  cobra.ExactArgs(1),
+		Use:               "logs <service>",
+		Short:             "Follow a service's logs",
+		Long:              logsHelp,
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeServices,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, service, err := a.findService(cmd.Context(), args[0])
 			if err != nil {

@@ -20,6 +20,7 @@ func (a *app) configCmd() *cobra.Command {
 
 func fileFlag(cmd *cobra.Command, file *string) {
 	cmd.Flags().StringVarP(file, "file", "f", config.DefaultFile, "config file")
+	completeFiles(cmd, "file")
 }
 
 func (a *app) configInit() *cobra.Command {

@@ -89,6 +89,8 @@ func (a *app) rootCmd() *cobra.Command {
 	flags.StringVar(&a.apiURL, "api-url", "", "API URL (default $"+config.EnvAPIURL+" or "+config.DefaultAPIURL+")")
 	flags.StringVarP(&a.project, "project", "p", "", "project name or ID (default $"+config.EnvProject+" or the one set by 'projects use')")
 	flags.BoolVar(&a.json, "json", false, "print JSON")
+	_ = root.RegisterFlagCompletionFunc("project", a.completeProjectFlag)
+	root.CompletionOptions.SetDefaultShellCompDirective(cobra.ShellCompDirectiveNoFileComp)
 	return root
 }
 

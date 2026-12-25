@@ -112,6 +112,9 @@ source <(tysoncloud completion zsh)   # or bash, fish, powershell
 
 `tysoncloud completion zsh --help` shows how to make it permanent.
 
+Once you're logged in, Tab also completes the names of your projects, services and
+databases, including after `--project`.
+
 ## Development
 
 ```sh

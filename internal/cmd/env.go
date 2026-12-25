@@ -25,6 +25,7 @@ type envFlags struct {
 func (f *envFlags) register(cmd *cobra.Command, edit bool) {
 	cmd.Flags().StringArrayVarP(&f.set, "env", "e", nil, "set a variable, as KEY=value (repeatable)")
 	cmd.Flags().StringArrayVar(&f.files, "env-file", nil, "set variables from a file of KEY=value lines (repeatable; --env wins)")
+	completeFiles(cmd, "env-file")
 	if edit {
 		cmd.Flags().StringArrayVar(&f.unset, "unset-env", nil, "remove a variable (repeatable)")
 	}
