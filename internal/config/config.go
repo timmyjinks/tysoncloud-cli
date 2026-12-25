@@ -19,7 +19,7 @@ import (
 // variables below override them for development only.
 var (
 	Version              = "dev"
-	DefaultClerkClientID = ""
+	DefaultClerkClientID = "0lSJsD5tnLHdg4QU"
 	DefaultClerkURL      = "https://clerk.tysonjenkins.dev"
 )
 
