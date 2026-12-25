@@ -15,7 +15,8 @@ import (
 	"golang.org/x/oauth2"
 )
 
-var errDeviceNotEnabled = errors.New("device login isn't enabled for this Clerk application; use plain `tysoncloud login` instead")
+// ErrDeviceNotEnabled means Clerk has device login turned off.
+var ErrDeviceNotEnabled = errors.New("device login isn't enabled for this Clerk application; use plain `tysoncloud login` instead")
 
 // pollWait is replaced in tests, which can't wait real polling intervals.
 var pollWait = func(ctx context.Context, d time.Duration) error {
@@ -38,7 +39,7 @@ func DeviceLogin(ctx context.Context, opts LoginOptions) (Credentials, error) {
 	}
 	// Clerk only advertises this endpoint when the grant is available.
 	if p.DeviceAuthURL == "" {
-		return Credentials{}, errDeviceNotEnabled
+		return Credentials{}, ErrDeviceNotEnabled
 	}
 
 	device, err := p.oauth(opts.ClientID, "").DeviceAuth(withHTTPClient(ctx))
@@ -46,7 +47,7 @@ func DeviceLogin(ctx context.Context, opts LoginOptions) (Credentials, error) {
 		err = cleanError(err)
 		switch errorCode(err) {
 		case "unauthorized_client", "unsupported_grant_type":
-			return Credentials{}, errDeviceNotEnabled
+			return Credentials{}, ErrDeviceNotEnabled
 		}
 		return Credentials{}, fmt.Errorf("couldn't start device login: %w", err)
 	}

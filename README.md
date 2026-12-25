@@ -82,6 +82,12 @@ storage_gb = 20
 `config apply` **only creates**. It never updates or deletes, and it stops
 without changing anything if a name in the file already exists in the project.
 
+## Logging in
+
+`tysoncloud login` opens your browser. Over SSH it shows a link, a short code
+and a QR code instead, so you can approve it from any device. Use `--device` to
+get that anywhere.
+
 ## Where your login is kept
 
 In the OS keychain: Keychain on macOS, Credential Manager on Windows, Secret

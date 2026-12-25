@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"runtime"
 	"time"
@@ -25,8 +26,11 @@ func (a *app) loginCmd() *cobra.Command {
 		Short: "Log in with your browser",
 		Long: `Log in to TYSONCLOUD.
 
-Opens your browser by default. With --device, shows a link, a short code and a
-QR code instead, so you can approve the login from another device.`,
+Opens your browser by default. Over SSH, or with --device, shows a link, a short
+code and a QR code instead, so you can approve the login from any device.
+
+--no-browser prints the login URL to open yourself. The browser must be on this
+machine, or this machine's port forwarded to it.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.login(cmd.Context(), device, noBrowser)
@@ -51,11 +55,18 @@ func (a *app) login(ctx context.Context, device, noBrowser bool) error {
 	if noBrowser {
 		opts.Open = nil
 	}
+	// The browser flow answers on 127.0.0.1, which a browser at the other end of
+	// an SSH connection can't reach.
+	remote := !device && !noBrowser && overSSH()
 	flow := auth.BrowserLogin
-	if device {
+	if device || remote {
 		flow = auth.DeviceLogin
 	}
 	creds, err := flow(ctx, opts)
+	if remote && errors.Is(err, auth.ErrDeviceNotEnabled) {
+		a.message("Device login isn't available, so this needs a browser on this machine.")
+		creds, err = auth.BrowserLogin(ctx, opts)
+	}
 	if err != nil {
 		return err
 	}
@@ -89,6 +100,10 @@ func (a *app) login(ctx context.Context, device, noBrowser bool) error {
 		a.message("Note: %s is set and overrides this login.", config.EnvToken)
 	}
 	return nil
+}
+
+func overSSH() bool {
+	return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != ""
 }
 
 func saveLogin(ctx context.Context, store *auth.Store, creds auth.Credentials) error {

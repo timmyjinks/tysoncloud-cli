@@ -28,10 +28,11 @@ type Server struct {
 	redirects  map[string]string // code -> redirect_uri
 
 	// Set these before use.
-	NoDevice      bool
-	FailRevoke    bool
-	RefreshDelay  time.Duration
-	DeviceAnswers []string // errors to answer polls with before succeeding
+	NoDevice       bool
+	FailRevoke     bool
+	RefreshDelay   time.Duration
+	DeviceInterval int      // seconds between polls; defaults to 5
+	DeviceAnswers  []string // errors to answer polls with before succeeding
 }
 
 func New(t testing.TB) *Server {
@@ -196,10 +197,14 @@ func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 		fail(w, "invalid_client")
 		return
 	}
+	interval := s.DeviceInterval
+	if interval == 0 {
+		interval = 5
+	}
 	reply(w, 200, map[string]any{
 		"device_code": "device-secret", "user_code": "ABCD-EFGH",
 		"verification_uri":          s.URL + "/device",
 		"verification_uri_complete": s.URL + "/device?user_code=ABCD-EFGH",
-		"expires_in":                600, "interval": 5,
+		"expires_in":                600, "interval": interval,
 	})
 }

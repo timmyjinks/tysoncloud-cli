@@ -45,6 +45,8 @@ func newHarness(t *testing.T) *harness {
 	t.Setenv(config.EnvProject, "demo")
 	t.Setenv(config.EnvClerkClientID, "")
 	t.Setenv(config.EnvClerkURL, "")
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_TTY", "")
 	return h
 }
 
@@ -449,6 +451,24 @@ func TestLoginTokenNotAccepted(t *testing.T) {
 	h.withClerk()
 	h.api.Accept(func(string) bool { return false })
 	h.fails("Logging in again won't help", "login")
+}
+
+func TestLoginOverSSH(t *testing.T) {
+	h := newHarness(t)
+	clerk := h.withClerk()
+	clerk.DeviceInterval = 1
+	t.Setenv("SSH_CONNECTION", "192.0.2.1 50000 192.0.2.2 22")
+	browser, opened := h.open, false
+	h.open = func(u string) error { opened = true; return browser(u) }
+
+	if _, s := h.ok("login"); opened || !strings.Contains(s, "ABCD-EFGH") || !strings.Contains(s, "Logged in as") {
+		t.Errorf("opened a browser: %v; login said %s", opened, s)
+	}
+
+	clerk.NoDevice = true
+	if _, s := h.ok("login"); !opened || !strings.Contains(s, "needs a browser on this machine") {
+		t.Errorf("opened a browser: %v; fallback said %s", opened, s)
+	}
 }
 
 func TestDeviceLoginNotEnabled(t *testing.T) {

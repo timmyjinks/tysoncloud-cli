@@ -347,7 +347,7 @@ func TestDeviceLoginFailures(t *testing.T) {
 
 	clerk := clerktest.New(t)
 	clerk.NoDevice = true
-	if _, _, _, err := deviceLogin(t, clerk); !errors.Is(err, errDeviceNotEnabled) {
+	if _, _, _, err := deviceLogin(t, clerk); !errors.Is(err, ErrDeviceNotEnabled) {
 		t.Errorf("not enabled: err = %v", err)
 	}
 }
