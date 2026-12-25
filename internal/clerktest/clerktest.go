@@ -45,9 +45,11 @@ func New(t testing.TB) *Server {
 	mux.HandleFunc("GET /oauth/userinfo", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]string{"sub": "user_1", "email": "a@example.com", "name": "Ada"})
 	})
-	srv := httptest.NewServer(mux)
+	// Set the URL first: handlers read it, possibly for another process.
+	srv := httptest.NewUnstartedServer(mux)
+	s.URL = "http://" + srv.Listener.Addr().String()
+	srv.Start()
 	t.Cleanup(srv.Close)
-	s.URL = srv.URL
 	return s
 }
 

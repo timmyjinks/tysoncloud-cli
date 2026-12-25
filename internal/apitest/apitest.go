@@ -28,12 +28,11 @@ type Request struct {
 
 type Server struct {
 	URL string
-	// Accept decides whether a token is valid.
-	Accept func(token string) bool
 	// ConfigError, when set, is the answer to config apply.
 	ConfigError string
 
 	mu       sync.Mutex
+	accept   func(token string) bool
 	nextID   int
 	requests []Request
 	projects []Object
@@ -44,7 +43,7 @@ type Server struct {
 
 func New(t testing.TB) *Server {
 	s := &Server{
-		Accept:   func(token string) bool { return token == "good" },
+		accept:   func(token string) bool { return token == "good" },
 		children: map[string][]Object{},
 		volumes:  map[string]Object{},
 		Github:   true,
@@ -53,6 +52,19 @@ func New(t testing.TB) *Server {
 	t.Cleanup(srv.Close)
 	s.URL = srv.URL
 	return s
+}
+
+// Accept replaces the check for whether a token is valid.
+func (s *Server) Accept(check func(token string) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.accept = check
+}
+
+func (s *Server) accepts(token string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.accept(token)
 }
 
 // Add stores an object directly and returns its ID. kind is "projects" or a
@@ -166,7 +178,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.logs(w, r, parts)
 		return
 	}
-	if !s.Accept(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {
+	if !s.accepts(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {
 		w.WriteHeader(http.StatusForbidden) // empty, like Clerk's middleware
 		return
 	}
@@ -353,7 +365,7 @@ func (s *Server) inProject(w http.ResponseWriter, method string, parts []string,
 
 func (s *Server) logs(w http.ResponseWriter, r *http.Request, parts []string) {
 	protocols := websocket.Subprotocols(r)
-	if len(protocols) != 2 || protocols[0] != "bearer" || !s.Accept(protocols[1]) {
+	if len(protocols) != 2 || protocols[0] != "bearer" || !s.accepts(protocols[1]) {
 		fail(w, 401, "Your session has expired. Please sign in again.")
 		return
 	}

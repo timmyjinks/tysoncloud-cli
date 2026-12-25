@@ -379,7 +379,7 @@ func (h *harness) withClerk() *clerktest.Server {
 	h.t.Setenv(config.EnvToken, "")
 	h.t.Setenv(config.EnvClerkClientID, clerktest.ClientID)
 	h.t.Setenv(config.EnvClerkURL, clerk.URL)
-	h.api.Accept = func(token string) bool { return strings.Count(token, ".") == 2 }
+	h.api.Accept(func(token string) bool { return strings.Count(token, ".") == 2 })
 	h.open = func(u string) error {
 		go func() {
 			if res, err := http.Get(u); err == nil {
@@ -417,13 +417,13 @@ func TestLoginLogout(t *testing.T) {
 
 			// The API turns down the first token; the CLI refreshes once and carries on.
 			first := clerktest.JWT("access-1")
-			h.api.Accept = func(token string) bool { return token != first && token != "" }
+			h.api.Accept(func(token string) bool { return token != first && token != "" })
 			step("projects", "list")
 			step("projects", "list")
 			if n := clerk.Refreshes(); n != 1 {
 				t.Errorf("refreshes = %d, want 1", n)
 			}
-			h.api.Accept = func(string) bool { return false }
+			h.api.Accept(func(string) bool { return false })
 			h.fails("run `tysoncloud login`", "projects", "list")
 
 			clerk.FailRevoke = true
@@ -444,7 +444,7 @@ func TestLoginLogout(t *testing.T) {
 func TestLoginTokenNotAccepted(t *testing.T) {
 	h := newHarness(t)
 	h.withClerk()
-	h.api.Accept = func(string) bool { return false }
+	h.api.Accept(func(string) bool { return false })
 	h.fails("Logging in again won't help", "login")
 }
 

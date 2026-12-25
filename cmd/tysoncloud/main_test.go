@@ -101,7 +101,7 @@ func TestEndToEndLogin(t *testing.T) {
 		t.Skip("only Linux lets a test hide the real keychain from a child process")
 	}
 	api, clerk := apitest.New(t), clerktest.New(t)
-	api.Accept = func(token string) bool { return strings.Count(token, ".") == 2 }
+	api.Accept(func(token string) bool { return strings.Count(token, ".") == 2 })
 	b := build(t, api.URL, "-X "+configPackage+".DefaultClerkClientID="+clerktest.ClientID+" -X "+configPackage+".DefaultClerkURL="+clerk.URL)
 
 	cmd := b.command("login", "--no-browser")
