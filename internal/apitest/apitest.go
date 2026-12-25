@@ -1,0 +1,373 @@
+// Package apitest is a fake TYSONCLOUD API for tests. It copies the behaviours
+// that matter to the CLI: empty create responses, updates that replace
+// everything, and env that only the single-resource endpoints return.
+package apitest
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/gorilla/websocket"
+)
+
+const domainSuffix = ".tysonjenkins.dev"
+
+// Object is a JSON object as the API stores it.
+type Object = map[string]any
+
+type Request struct {
+	Method, Path string
+	Body         Object
+}
+
+type Server struct {
+	URL string
+	// Accept decides whether a token is valid.
+	Accept func(token string) bool
+	// ConfigError, when set, is the answer to config apply.
+	ConfigError string
+
+	mu       sync.Mutex
+	nextID   int
+	requests []Request
+	projects []Object
+	children map[string][]Object // "services", "github_services", "databases"
+	volumes  map[string]Object   // by service ID
+	Github   bool                // connected
+}
+
+func New(t testing.TB) *Server {
+	s := &Server{
+		Accept:   func(token string) bool { return token == "good" },
+		children: map[string][]Object{},
+		volumes:  map[string]Object{},
+		Github:   true,
+	}
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	s.URL = srv.URL
+	return s
+}
+
+// Add stores an object directly and returns its ID. kind is "projects" or a
+// child collection.
+func (s *Server) Add(kind string, o Object) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.add(kind, o)
+}
+
+func (s *Server) add(kind string, o Object) string {
+	s.nextID++
+	id := fmt.Sprintf("%08d-0000-4000-8000-000000000000", s.nextID)
+	o["id"] = id
+	if kind == "projects" {
+		s.projects = append(s.projects, o)
+		return id
+	}
+	if kind != "databases" && o["public_domain"] == nil {
+		o["public_domain"] = "tc-" + id + domainSuffix
+	}
+	if o["env"] == nil {
+		o["env"] = map[string]string{}
+	}
+	s.children[kind] = append(s.children[kind], o)
+	return id
+}
+
+// Get returns a stored object by ID, or nil.
+func (s *Server) Get(kind, id string) Object {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.find(kind, id)
+}
+
+func (s *Server) find(kind, id string) Object {
+	list := s.children[kind]
+	if kind == "projects" {
+		list = s.projects
+	}
+	for _, o := range list {
+		if o["id"] == id {
+			return o
+		}
+	}
+	return nil
+}
+
+// Writes returns every non-GET request so far.
+func (s *Server) Writes() []Request {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Request
+	for _, r := range s.requests {
+		if r.Method != "GET" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func reply(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, status int, message string) {
+	reply(w, status, Object{"error": message})
+}
+
+func domain(raw any, id string) string {
+	label, _ := raw.(string)
+	label, _, _ = strings.Cut(strings.TrimPrefix(label, "tc-"), ".")
+	if label == "" {
+		label = id
+	}
+	return "tc-" + label + domainSuffix
+}
+
+func parseEnv(raw any) map[string]string {
+	env := map[string]string{}
+	text, _ := raw.(string)
+	for _, line := range strings.Split(text, "\n") {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			env[key] = value
+		}
+	}
+	return env
+}
+
+func withoutEnv(list []Object, project string) []Object {
+	out := []Object{}
+	for _, o := range list {
+		if o["project_id"] != project {
+			continue
+		}
+		c := Object{}
+		for k, v := range o {
+			c[k] = v
+		}
+		c["env"] = nil
+		out = append(out, c)
+	}
+	return out
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if parts[len(parts)-1] == "logs" {
+		s.logs(w, r, parts)
+		return
+	}
+	if !s.Accept(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {
+		w.WriteHeader(http.StatusForbidden) // empty, like Clerk's middleware
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var body Object
+	data, _ := io.ReadAll(r.Body)
+	_ = json.Unmarshal(data, &body)
+	s.requests = append(s.requests, Request{r.Method, r.URL.Path, body})
+
+	switch {
+	case parts[0] == "github":
+		s.github(w, parts)
+	case parts[0] == "projects" && len(parts) <= 2:
+		s.project(w, r.Method, parts, body)
+	case parts[0] == "projects":
+		s.inProject(w, r.Method, parts, body)
+	case parts[0] == "services" && len(parts) == 3:
+		if v := s.volumes[parts[1]]; v != nil {
+			reply(w, 200, v)
+			return
+		}
+		fail(w, 404, "This service doesn't have a volume attached.")
+	case len(parts) == 2:
+		if o := s.find(parts[0], parts[1]); o != nil {
+			reply(w, 200, o)
+			return
+		}
+		fail(w, 404, "We couldn't find that.")
+	default:
+		w.WriteHeader(404)
+	}
+}
+
+func (s *Server) github(w http.ResponseWriter, parts []string) {
+	switch parts[1] {
+	case "connections":
+		if !s.Github {
+			reply(w, 200, []Object{})
+			return
+		}
+		reply(w, 200, []Object{{"id": "c1", "installation_id": 42}})
+	case "app":
+		reply(w, 200, Object{"slug": "tc", "install_url": "https://github.com/apps/tc/installations/new"})
+	default:
+		reply(w, 200, Object{"total_count": 31, "repositories": []Object{
+			{"id": 7, "full_name": "me/site", "default_branch": "trunk", "private": true},
+		}})
+	}
+}
+
+func (s *Server) project(w http.ResponseWriter, method string, parts []string, body Object) {
+	if len(parts) == 1 {
+		if method == "POST" {
+			s.add("projects", Object{"name": body["name"]})
+			w.WriteHeader(201)
+			return
+		}
+		list := s.projects
+		if list == nil {
+			list = []Object{}
+		}
+		reply(w, 200, list)
+		return
+	}
+	p := s.find("projects", parts[1])
+	switch {
+	case p == nil:
+		fail(w, 404, "We couldn't find that project.")
+	case method == "PUT":
+		p["name"] = body["name"]
+	case method == "DELETE":
+		s.projects = remove(s.projects, parts[1])
+		w.WriteHeader(204)
+	}
+}
+
+func remove(list []Object, id string) []Object {
+	var out []Object
+	for _, o := range list {
+		if o["id"] != id {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+func (s *Server) inProject(w http.ResponseWriter, method string, parts []string, body Object) {
+	project, kind := parts[1], parts[2]
+	if s.find("projects", project) == nil {
+		fail(w, 404, "We couldn't find that project.")
+		return
+	}
+
+	if kind == "config" {
+		if s.ConfigError != "" {
+			w.WriteHeader(400)
+			_, _ = io.WriteString(w, s.ConfigError)
+			return
+		}
+		w.WriteHeader(201)
+		return
+	}
+
+	if len(parts) == 3 {
+		if method == "GET" {
+			reply(w, 200, withoutEnv(s.children[kind], project))
+			return
+		}
+		if image, _ := body["image"].(string); strings.HasPrefix(image, "registry.internal/") {
+			fail(w, 400, "Images from the TYSONCLOUD build registry can't be used directly.")
+			return
+		}
+		o := Object{"project_id": project, "name": body["name"], "port": body["port"], "status": "running", "env": parseEnv(body["env"])}
+		switch kind {
+		case "services":
+			o["image"] = body["image"]
+		case "github_services":
+			o["repo_name"], o["repo_id"], o["branch"], o["root_dir"] = body["repo"], body["repo_id"], body["branch"], body["root_dir"]
+			o["status"] = "pending"
+		case "databases":
+			o["engine"], o["storage"], o["port"] = body["engine"], body["storage_gb"], 5432
+			o["env"] = map[string]string{"password": "db-secret"}
+		}
+		id := s.add(kind, o)
+		if kind != "databases" {
+			o["public_domain"] = domain(body["domain"], id)
+		}
+		if kind == "github_services" {
+			reply(w, 202, o)
+			return
+		}
+		w.WriteHeader(201)
+		return
+	}
+
+	id := parts[3]
+	o := s.find(kind, id)
+	if o == nil {
+		fail(w, 404, "We couldn't find that service.")
+		return
+	}
+	if len(parts) == 5 && parts[4] == "volumes" {
+		if method == "DELETE" {
+			delete(s.volumes, id)
+			w.WriteHeader(204)
+			return
+		}
+		s.volumes[id] = Object{"id": "v1", "service_id": id, "mount_path": body["mount_path"], "storage_gb": body["storage_gb"]}
+		w.WriteHeader(201)
+		return
+	}
+	if len(parts) == 5 && parts[4] == "redeploy" {
+		o["status"] = "building"
+		reply(w, 202, o)
+		return
+	}
+
+	switch method {
+	case "DELETE":
+		s.children[kind] = remove(s.children[kind], id)
+		w.WriteHeader(204)
+	case "PUT":
+		o["name"] = body["name"]
+		if kind == "databases" {
+			o["storage"] = body["storage_gb"]
+			return
+		}
+		o["port"], o["env"] = body["port"], parseEnv(body["env"])
+		if kind == "services" {
+			o["image"], o["public_domain"] = body["image"], domain(body["domain"], id)
+			return
+		}
+		if body["domain"] != nil {
+			o["public_domain"] = domain(body["domain"], id)
+		}
+		if body["branch"] != nil {
+			o["branch"] = body["branch"]
+		}
+		reply(w, 200, o)
+	}
+}
+
+func (s *Server) logs(w http.ResponseWriter, r *http.Request, parts []string) {
+	protocols := websocket.Subprotocols(r)
+	if len(protocols) != 2 || protocols[0] != "bearer" || !s.Accept(protocols[1]) {
+		fail(w, 401, "Your session has expired. Please sign in again.")
+		return
+	}
+	if len(parts) != 5 || s.Get(parts[2], parts[3]) == nil {
+		fail(w, 404, "We couldn't find that service.")
+		return
+	}
+	up := websocket.Upgrader{Subprotocols: []string{"bearer"}}
+	ws, err := up.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer ws.Close()
+	for _, line := range []string{"starting", "ready"} {
+		_ = ws.WriteJSON(map[string]string{"message": line})
+	}
+}
