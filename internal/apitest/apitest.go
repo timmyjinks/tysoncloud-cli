@@ -178,6 +178,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.logs(w, r, parts)
 		return
 	}
+	if parts[len(parts)-1] == "proxy" {
+		s.proxy(w, r, parts)
+		return
+	}
 	if !s.accepts(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {
 		w.WriteHeader(http.StatusForbidden) // empty, like Clerk's middleware
 		return
@@ -302,7 +306,7 @@ func (s *Server) inProject(w http.ResponseWriter, method string, parts []string,
 			o["status"] = "pending"
 		case "databases":
 			o["engine"], o["storage"], o["port"] = body["engine"], body["storage_gb"], 5432
-			o["env"] = map[string]string{"password": "db-secret"}
+			o["env"] = map[string]string{"username": "app", "dbname": "app", "password": "db-secret"}
 		}
 		id := s.add(kind, o)
 		if kind != "databases" {
@@ -381,5 +385,36 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request, parts []string) {
 	defer ws.Close()
 	for _, line := range []string{"starting", "ready"} {
 		_ = ws.WriteJSON(map[string]string{"message": line})
+	}
+}
+
+// proxy stands in for a database that echoes what it's sent, and hangs up on
+// "quit".
+func (s *Server) proxy(w http.ResponseWriter, r *http.Request, parts []string) {
+	protocols := websocket.Subprotocols(r)
+	if len(protocols) != 2 || protocols[0] != "bearer" || !s.accepts(protocols[1]) {
+		fail(w, 401, "Your session has expired. Please sign in again.")
+		return
+	}
+	if len(parts) != 5 || s.Get("databases", parts[3]) == nil {
+		fail(w, 404, "We couldn't find that database.")
+		return
+	}
+	up := websocket.Upgrader{Subprotocols: []string{"bearer"}}
+	ws, err := up.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer ws.Close()
+	for {
+		kind, data, err := ws.ReadMessage()
+		if err != nil {
+			return
+		}
+		if string(data) == "quit" {
+			_ = ws.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+			return
+		}
+		_ = ws.WriteMessage(kind, data)
 	}
 }

@@ -17,7 +17,7 @@ const unsetStorageGB = 5
 
 func (a *app) databasesCmd() *cobra.Command {
 	c := group("databases", "Manage databases",
-		a.databasesList(), a.databasesGet(), a.databasesCreate(), a.databasesEdit(), a.databasesDelete())
+		a.databasesList(), a.databasesGet(), a.databasesCreate(), a.databasesEdit(), a.databasesDelete(), a.databasesProxy())
 	c.Aliases = []string{"database", "db"}
 	return c
 }
