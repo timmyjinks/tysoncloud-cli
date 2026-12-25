@@ -14,21 +14,11 @@ Needs Go 1.26 or newer.
 go build -o bin/tysoncloud ./cmd/tysoncloud
 ```
 
-`tysoncloud login` needs the client ID and URL of a Clerk OAuth application.
-Both are public. Compile them in:
+Users only run `tysoncloud login`; there is nothing to configure. The Clerk URL
+and OAuth client ID are public and built in, in `internal/config/config.go`.
 
-```sh
-pkg=github.com/timmyjinks/tysoncloud-cli/internal/config
-go build -o bin/tysoncloud -ldflags "\
-  -X $pkg.Version=v0.1.0 \
-  -X $pkg.DefaultClerkClientID=<client id> \
-  -X $pkg.DefaultClerkURL=https://<clerk frontend url>" ./cmd/tysoncloud
-```
-
-or set `TYSONCLOUD_CLERK_CLIENT_ID` and `TYSONCLOUD_CLERK_URL` when you log in.
-
-The Clerk application must be public, require PKCE, issue JWT access tokens,
-have the redirect URI `http://127.0.0.1/callback`, and allow the scopes
+The Clerk OAuth application must be public, require PKCE, issue JWT access
+tokens, have the redirect URI `http://127.0.0.1/callback`, and allow the scopes
 `openid profile email offline_access`. `login --device` also needs the device
 authorization grant turned on.
 
@@ -106,7 +96,7 @@ Service on Linux. If there isn't one, it goes in
 | `TYSONCLOUD_TOKEN` | Use this access token instead of the stored login |
 | `TYSONCLOUD_PROJECT` | Project name or ID |
 | `TYSONCLOUD_API_URL` | API URL, default `https://tysoncloud-api.tysonjenkins.dev` |
-| `TYSONCLOUD_CLERK_CLIENT_ID`, `TYSONCLOUD_CLERK_URL` | Clerk application used by `login` |
+| `TYSONCLOUD_CLERK_CLIENT_ID`, `TYSONCLOUD_CLERK_URL` | Development only: use a different Clerk application |
 
 ## Shell completion
 

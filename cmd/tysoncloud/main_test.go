@@ -64,7 +64,7 @@ func (b *binary) run(wantOK bool, args ...string) (stdout, stderr string) {
 
 func TestEndToEnd(t *testing.T) {
 	api := apitest.New(t)
-	b := build(t, api.URL, "-X "+configPackage+".Version=v9.9.9")
+	b := build(t, api.URL, "-X "+configPackage+".Version=v9.9.9 -X "+configPackage+".DefaultClerkClientID=")
 	b.env = append(b.env, "TYSONCLOUD_TOKEN=good")
 
 	if out, _ := b.run(true, "--version"); !strings.Contains(out, "v9.9.9") {
@@ -90,7 +90,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 	b.run(false, "projects", "delete", "demo")
 	b.run(true, "projects", "delete", "demo", "--yes")
-	if _, stderr := b.run(false, "login"); !strings.Contains(stderr, "TYSONCLOUD_CLERK_CLIENT_ID") {
+	if _, stderr := b.run(false, "login"); !strings.Contains(stderr, "login isn't available in this build") {
 		t.Errorf("login without settings said %s", stderr)
 	}
 }

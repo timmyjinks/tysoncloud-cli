@@ -63,8 +63,11 @@ func TestCheckURL(t *testing.T) {
 func TestClerkMissing(t *testing.T) {
 	t.Setenv(EnvClerkClientID, "")
 	t.Setenv(EnvClerkURL, "")
+	defaultID := DefaultClerkClientID
+	DefaultClerkClientID = ""
+	t.Cleanup(func() { DefaultClerkClientID = defaultID })
 	_, _, err := Clerk()
-	if err == nil || !strings.Contains(err.Error(), EnvClerkClientID) || !strings.Contains(err.Error(), EnvClerkURL) {
+	if err == nil || !strings.Contains(err.Error(), "login isn't available in this build") {
 		t.Errorf("err = %v", err)
 	}
 }

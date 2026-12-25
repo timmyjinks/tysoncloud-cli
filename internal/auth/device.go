@@ -112,7 +112,7 @@ func pollDevice(ctx context.Context, p provider, clientID string, device *oauth2
 		case "invalid_grant":
 			return nil, errors.New("the code is no longer valid; run `tysoncloud login --device` to get a new one")
 		case "invalid_client":
-			return nil, errors.New("Clerk doesn't recognise this CLI's client ID; check the build or TYSONCLOUD_CLERK_CLIENT_ID")
+			return nil, errors.New("Clerk doesn't recognise this CLI's client ID; try updating tysoncloud")
 		default:
 			if !refused.temporary() {
 				return nil, fmt.Errorf("device login failed: %w", refused)

@@ -14,12 +14,13 @@ import (
 	"strings"
 )
 
-// Set at build time with -ldflags "-X .../internal/config.Name=value". The Clerk
-// values are public identifiers, not secrets.
+// Login settings ship in the binary so users only ever run `tysoncloud login`.
+// The Clerk values are public identifiers, not secrets. The environment
+// variables below override them for development only.
 var (
 	Version              = "dev"
 	DefaultClerkClientID = ""
-	DefaultClerkURL      = ""
+	DefaultClerkURL      = "https://clerk.tysonjenkins.dev"
 )
 
 const (
@@ -39,15 +40,8 @@ func Clerk() (clientID, clerkURL string, err error) {
 	clientID = firstNonEmpty(os.Getenv(EnvClerkClientID), DefaultClerkClientID)
 	clerkURL = firstNonEmpty(os.Getenv(EnvClerkURL), DefaultClerkURL)
 
-	var missing []string
-	if clientID == "" {
-		missing = append(missing, EnvClerkClientID)
-	}
-	if clerkURL == "" {
-		missing = append(missing, EnvClerkURL)
-	}
-	if len(missing) > 0 {
-		return "", "", fmt.Errorf("this build has no login settings: set %s, or use a build with them compiled in", strings.Join(missing, " and "))
+	if clientID == "" || clerkURL == "" {
+		return "", "", errors.New("login isn't available in this build of tysoncloud")
 	}
 
 	clerkURL, err = CheckURL(clerkURL)

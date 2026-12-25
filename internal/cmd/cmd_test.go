@@ -361,7 +361,10 @@ func TestRejectedEnvToken(t *testing.T) {
 
 func TestLoginNeedsSettings(t *testing.T) {
 	h := newHarness(t)
-	h.fails(config.EnvClerkClientID, "login")
+	defaultID := config.DefaultClerkClientID
+	config.DefaultClerkClientID = ""
+	t.Cleanup(func() { config.DefaultClerkClientID = defaultID })
+	h.fails("login isn't available in this build", "login")
 	t.Setenv(config.EnvToken, "")
 	h.fails("tysoncloud login", "whoami")
 	h.fails("must use https", "projects", "list", "--api-url", "http://example.com")
