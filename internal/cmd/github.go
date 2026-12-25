@@ -149,9 +149,10 @@ func (a *app) githubList() *cobra.Command {
 func (a *app) githubGet() *cobra.Command {
 	var show bool
 	cmd := &cobra.Command{
-		Use:   "get <service>",
-		Short: "Show a GitHub service",
-		Args:  cobra.ExactArgs(1),
+		Use:               "get <service>",
+		Short:             "Show a GitHub service",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeGithubServices,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, found, err := a.findGithubService(cmd.Context(), args[0])
 			if err != nil {
@@ -246,6 +247,7 @@ func (a *app) githubCreate() *cobra.Command {
 	cmd.Flags().Int64Var(&repoID, "repo-id", 0, "GitHub's repository ID; only needed if 'github repos' doesn't show it")
 	cmd.Flags().StringVar(&branch, "branch", "", "branch to deploy (default: the repository's default branch)")
 	cmd.Flags().StringVar(&rootDir, "root-dir", ".", "directory to build, relative to the repository")
+	completeFiles(cmd, "root-dir")
 	cmd.Flags().IntVar(&port, "port", 0, "port the app listens on")
 	_ = cmd.MarkFlagRequired("repo")
 	_ = cmd.MarkFlagRequired("port")
@@ -298,7 +300,8 @@ func (a *app) githubEdit() *cobra.Command {
 
 Changing the branch rebuilds the service. The repository and root directory
 can't be changed.`,
-		Args: cobra.ExactArgs(1),
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeGithubServices,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			changed := cmd.Flags().Changed
 			if !changed("name") && !changed("branch") && !changed("port") && !domain.used(cmd) && !env.used() {
@@ -398,9 +401,10 @@ func githubDomain(cmd *cobra.Command, flags domainFlags, current api.GithubServi
 
 func (a *app) githubRedeploy() *cobra.Command {
 	return &cobra.Command{
-		Use:   "redeploy <service>",
-		Short: "Rebuild a GitHub service from its branch",
-		Args:  cobra.ExactArgs(1),
+		Use:               "redeploy <service>",
+		Short:             "Rebuild a GitHub service from its branch",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeGithubServices,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, service, err := a.findGithubService(cmd.Context(), args[0])
 			if err != nil {
@@ -419,9 +423,10 @@ func (a *app) githubRedeploy() *cobra.Command {
 func (a *app) githubDelete() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:   "delete <service>",
-		Short: "Delete a GitHub service (the repository isn't touched)",
-		Args:  cobra.ExactArgs(1),
+		Use:               "delete <service>",
+		Short:             "Delete a GitHub service (the repository isn't touched)",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeGithubServices,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, service, err := a.findGithubService(cmd.Context(), args[0])
 			if err != nil {
@@ -449,7 +454,8 @@ func (a *app) githubLogs() *cobra.Command {
 
 Shows the build while one is running, otherwise the running app. When a build
 finishes, run the command again to follow the app.`,
-		Args: cobra.ExactArgs(1),
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeGithubServices,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, service, err := a.findGithubService(cmd.Context(), args[0])
 			if err != nil {

@@ -62,9 +62,10 @@ func gigabytes(n int) string { return strconv.Itoa(n) + " GB" }
 func (a *app) databasesGet() *cobra.Command {
 	var show bool
 	cmd := &cobra.Command{
-		Use:   "get <database>",
-		Short: "Show a database and its connection details",
-		Args:  cobra.ExactArgs(1),
+		Use:               "get <database>",
+		Short:             "Show a database and its connection details",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeDatabases,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, found, err := a.findDatabase(cmd.Context(), args[0])
 			if err != nil {
@@ -129,10 +130,11 @@ func (a *app) databasesEdit() *cobra.Command {
 	var name string
 	var storage int
 	cmd := &cobra.Command{
-		Use:   "edit <database>",
-		Short: "Rename a database or give it more storage",
-		Long:  "Rename a database or give it more storage. The engine can't be changed, and storage can't shrink.",
-		Args:  cobra.ExactArgs(1),
+		Use:               "edit <database>",
+		Short:             "Rename a database or give it more storage",
+		Long:              "Rename a database or give it more storage. The engine can't be changed, and storage can't shrink.",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeDatabases,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			changed := cmd.Flags().Changed
 			if !changed("name") && !changed("storage") {
@@ -176,9 +178,10 @@ func (a *app) databasesEdit() *cobra.Command {
 func (a *app) databasesDelete() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:   "delete <database>",
-		Short: "Delete a database and its data",
-		Args:  cobra.ExactArgs(1),
+		Use:               "delete <database>",
+		Short:             "Delete a database and its data",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeDatabases,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, database, err := a.findDatabase(cmd.Context(), args[0])
 			if err != nil {

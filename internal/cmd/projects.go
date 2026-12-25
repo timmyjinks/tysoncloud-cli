@@ -40,9 +40,10 @@ func (a *app) projectsList() *cobra.Command {
 
 func (a *app) projectsGet() *cobra.Command {
 	return &cobra.Command{
-		Use:   "get [project]",
-		Short: "Show a project (the selected one by default)",
-		Args:  cobra.MaximumNArgs(1),
+		Use:               "get [project]",
+		Short:             "Show a project (the selected one by default)",
+		Args:              cobra.MaximumNArgs(1),
+		ValidArgsFunction: a.completeProjects,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
 				a.project = args[0]
@@ -83,9 +84,10 @@ func (a *app) projectsCreate() *cobra.Command {
 func (a *app) projectsEdit() *cobra.Command {
 	var name string
 	cmd := &cobra.Command{
-		Use:   "edit <project>",
-		Short: "Rename a project",
-		Args:  cobra.ExactArgs(1),
+		Use:               "edit <project>",
+		Short:             "Rename a project",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeProjects,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := requireName(name); err != nil {
 				return err
@@ -114,9 +116,10 @@ func (a *app) projectsEdit() *cobra.Command {
 func (a *app) projectsDelete() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:   "delete <project>",
-		Short: "Delete a project and everything in it",
-		Args:  cobra.ExactArgs(1),
+		Use:               "delete <project>",
+		Short:             "Delete a project and everything in it",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeProjects,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := a.client()
 			if err != nil {
@@ -142,9 +145,10 @@ func (a *app) projectsDelete() *cobra.Command {
 
 func (a *app) projectsUse() *cobra.Command {
 	return &cobra.Command{
-		Use:   "use <project>",
-		Short: "Set the default project",
-		Args:  cobra.ExactArgs(1),
+		Use:               "use <project>",
+		Short:             "Set the default project",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeProjects,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := a.client()
 			if err != nil {
