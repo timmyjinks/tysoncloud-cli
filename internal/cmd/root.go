@@ -78,8 +78,8 @@ func (a *app) issue(line int, message string) {
 func (a *app) rootCmd() *cobra.Command {
 	root := group("tysoncloud", "Deploy and manage services on TYSONCLOUD",
 		a.loginCmd(), a.logoutCmd(), a.whoamiCmd(),
-		a.projectsCmd(), a.servicesCmd(),
-		a.databasesCmd(), a.volumesCmd(),
+		a.projectsCmd(), a.servicesCmd(), a.githubCmd(),
+		a.databasesCmd(), a.volumesCmd(), a.configCmd(),
 	)
 	root.Version = config.Version
 	root.SilenceUsage = true
