@@ -1,6 +1,8 @@
 name: CI
 
-on: [push]
+on:
+  push:
+  workflow_call: # used by release.yaml
 
 permissions:
   contents: read
