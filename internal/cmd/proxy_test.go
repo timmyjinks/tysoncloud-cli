@@ -33,10 +33,19 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-func TestDatabaseProxy(t *testing.T) {
+func TestProxy(t *testing.T) {
+	object := func() apitest.Object {
+		return apitest.Object{"name": "main", "engine": "postgres", "port": 5432,
+			"env": map[string]string{"username": "app", "dbname": "app", "password": "db-secret"}}
+	}
+	t.Run("databases", func(t *testing.T) { testProxy(t, "databases", object(), "postgres://app@") })
+	t.Run("services", func(t *testing.T) { testProxy(t, "services", object(), `service "main"`) })
+	t.Run("github services", func(t *testing.T) { testProxy(t, "github_services", object(), `service "main"`) })
+}
+
+func testProxy(t *testing.T, kind string, object apitest.Object, message string) {
 	h := newHarness(t)
-	id := h.add("databases", apitest.Object{"name": "main", "engine": "postgres", "port": 5432,
-		"env": map[string]string{"username": "app", "dbname": "app", "password": "db-secret"}})
+	id, group := h.add(kind, object), strings.Split(strings.Replace(kind, "_", " ", 1), " ")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -45,7 +54,7 @@ func TestDatabaseProxy(t *testing.T) {
 	code := make(chan int, 1)
 	go func() {
 		a := &app{in: strings.NewReader(""), out: outWriter, err: &stderr}
-		c := a.run(ctx, []string{"databases", "proxy", "main", "--port", "0", "--json"})
+		c := a.run(ctx, append(group, "proxy", "main", "--port", "0", "--json"))
 		outWriter.Close()
 		code <- c
 	}()
@@ -91,9 +100,9 @@ func TestDatabaseProxy(t *testing.T) {
 	}
 	say(second, "still here")
 
-	h.ok("databases", "delete", id, "--yes")
+	h.ok(append(group, "delete", id, "--yes")...)
 	if _, err := dial().Read(make([]byte, 1)); err == nil {
-		t.Error("connected to a deleted database")
+		t.Error("connected to something deleted")
 	}
 	say(second, "and still here")
 	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(stderr.String(), "Connection failed") && time.Now().Before(deadline); {
@@ -110,7 +119,7 @@ func TestDatabaseProxy(t *testing.T) {
 		t.Fatal("didn't stop")
 	}
 	msg := stderr.String()
-	for _, want := range []string{addr, "postgres://app@" + addr + "/app", "Connection failed: We couldn't find that database."} {
+	for _, want := range []string{addr, message, "Connection failed: We couldn't find that."} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("stderr is missing %q: %s", want, msg)
 		}
@@ -120,7 +129,15 @@ func TestDatabaseProxy(t *testing.T) {
 	}
 }
 
-func TestDatabaseProxyErrors(t *testing.T) {
+func TestLocalPort(t *testing.T) {
+	for port, want := range map[int]int{0: 0, 80: 8080, 443: 8443, 1023: 9023, 1024: 1024, 5432: 5432} {
+		if got := localPort(port); got != want {
+			t.Errorf("localPort(%d) = %d, want %d", port, got, want)
+		}
+	}
+}
+
+func TestProxyErrors(t *testing.T) {
 	h := newHarness(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

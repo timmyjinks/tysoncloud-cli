@@ -16,7 +16,7 @@ var errNothingToChange = errors.New("nothing to change; see --help for what can 
 
 func (a *app) servicesCmd() *cobra.Command {
 	c := group("services", "Manage services deployed from Docker images",
-		a.servicesList(), a.servicesGet(), a.servicesCreate(), a.servicesEdit(), a.servicesDelete(), a.servicesLogs())
+		a.servicesList(), a.servicesGet(), a.servicesCreate(), a.servicesEdit(), a.servicesDelete(), a.servicesLogs(), a.servicesProxy(), a.servicesSSH())
 	c.Aliases = []string{"service"}
 	return c
 }

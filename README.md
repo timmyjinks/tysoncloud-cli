@@ -39,9 +39,9 @@ tysoncloud services logs web
 |---|---|
 | Login | `login [--device] [--no-browser]`, `logout`, `whoami` |
 | `projects` | `list`, `get`, `create`, `edit`, `delete`, `use` |
-| `services` | `list`, `get`, `create`, `edit`, `delete`, `logs` |
+| `services` | `list`, `get`, `create`, `edit`, `delete`, `logs`, `ssh`, `proxy` |
 | `github` | `status`, `repos` |
-| `github services` | `list`, `get`, `create`, `edit`, `delete`, `redeploy`, `logs` |
+| `github services` | `list`, `get`, `create`, `edit`, `delete`, `redeploy`, `logs`, `ssh`, `proxy` |
 | `databases` | `list`, `get`, `create`, `edit`, `delete`, `proxy` |
 | `volumes` | `get`, `attach`, `detach` |
 | `config` | `init`, `validate`, `apply` |
@@ -74,6 +74,24 @@ It uses the database's own port unless you pass `--port`; `--port 0` picks a fre
 one. Connections travel over the API's HTTPS address, so nothing else needs to be
 open. They end after 12 hours, or when the API restarts; most clients reconnect
 by themselves.
+
+## Getting into a service
+
+```sh
+tysoncloud services ssh web                     # a shell in the running container
+tysoncloud services ssh web -- cat /etc/hosts   # one command, with its exit code
+tysoncloud services proxy web                   # the service's port, on this computer
+```
+
+`ssh` opens a shell but isn't the SSH protocol, so `scp`, `rsync` and editors can't
+use it. The container has to include a shell; minimal images often don't. Changes
+you make are lost when the container restarts, except on a volume.
+
+`proxy` skips the public domain and works for services that don't speak HTTP. It
+listens on the service's own port, plus 8000 if that's below 1024, so 80 becomes
+8080. `--port` picks another.
+
+Both also work under `github services`.
 
 ## Config file
 

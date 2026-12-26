@@ -58,6 +58,9 @@ func (a *app) run(ctx context.Context, args []string) int {
 		fmt.Fprintln(a.err, "Interrupted.")
 		return 130
 	}
+	if code, ok := err.(exitError); ok {
+		return int(code)
+	}
 	fmt.Fprintf(a.err, "Error: %s\n", err)
 	var apiErr *api.Error
 	if errors.As(err, &apiErr) {

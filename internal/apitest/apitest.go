@@ -182,6 +182,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.proxy(w, r, parts)
 		return
 	}
+	if parts[len(parts)-1] == "shell" {
+		s.shell(w, r, parts)
+		return
+	}
 	if !s.accepts(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {
 		w.WriteHeader(http.StatusForbidden) // empty, like Clerk's middleware
 		return
@@ -388,7 +392,7 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request, parts []string) {
 	}
 }
 
-// proxy stands in for a database that echoes what it's sent, and hangs up on
+// proxy stands in for a database or service that echoes what it's sent, and hangs up on
 // "quit".
 func (s *Server) proxy(w http.ResponseWriter, r *http.Request, parts []string) {
 	protocols := websocket.Subprotocols(r)
@@ -396,8 +400,8 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, parts []string) {
 		fail(w, 401, "Your session has expired. Please sign in again.")
 		return
 	}
-	if len(parts) != 5 || s.Get("databases", parts[3]) == nil {
-		fail(w, 404, "We couldn't find that database.")
+	if len(parts) != 5 || s.Get(parts[2], parts[3]) == nil {
+		fail(w, 404, "We couldn't find that.")
 		return
 	}
 	up := websocket.Upgrader{Subprotocols: []string{"bearer"}}
@@ -417,4 +421,51 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, parts []string) {
 		}
 		_ = ws.WriteMessage(kind, data)
 	}
+}
+
+// shell prints the command and then its stdin. "fail" exits with code 7.
+func (s *Server) shell(w http.ResponseWriter, r *http.Request, parts []string) {
+	protocols := websocket.Subprotocols(r)
+	if len(protocols) != 2 || protocols[0] != "bearer" || !s.accepts(protocols[1]) {
+		fail(w, 401, "Your session has expired. Please sign in again.")
+		return
+	}
+	service := s.Get(parts[2], parts[3])
+	if service == nil {
+		fail(w, 404, "We couldn't find that service.")
+		return
+	}
+	if service["status"] != "running" {
+		fail(w, 409, "That service isn't running, so there's nothing to connect to. Check its logs.")
+		return
+	}
+	up := websocket.Upgrader{Subprotocols: []string{"bearer"}}
+	ws, err := up.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer ws.Close()
+	var start struct{ Command []string }
+	if ws.ReadJSON(&start) != nil {
+		return
+	}
+	command, exit := strings.Join(start.Command, " "), 0
+	switch command {
+	case "":
+		command = "a shell"
+	case "fail":
+		exit = 7
+	}
+	_ = ws.WriteMessage(websocket.BinaryMessage, []byte("\x01ran "+command+"\n"))
+	for {
+		kind, data, err := ws.ReadMessage()
+		if err != nil {
+			return
+		}
+		if kind == websocket.TextMessage { // end of stdin
+			break
+		}
+		_ = ws.WriteMessage(kind, append([]byte{1}, data...))
+	}
+	_ = ws.WriteJSON(map[string]int{"exit": exit})
 }
