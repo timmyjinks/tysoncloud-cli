@@ -51,10 +51,6 @@ func (c *Client) DeleteProject(ctx context.Context, id string) error {
 	return c.do(ctx, "DELETE", path("projects", id), nil, nil)
 }
 
-func (c *Client) ApplyConfig(ctx context.Context, project, content string) error {
-	return c.do(ctx, "POST", path("projects", project, "config"), map[string]string{"content": content}, nil)
-}
-
 func (c *Client) Services(ctx context.Context, project string) ([]Service, error) {
 	return list[Service](ctx, c, path("projects", project, "services"))
 }

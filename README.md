@@ -140,7 +140,16 @@ Both also work under `github services`.
 name = "web"
 image = "myorg/web:latest"
 port = 3000
-# public = false   # no public domain, only reachable inside the project
+# public = false     # no public domain, only reachable inside the project
+# domain = "shop"    # tc-shop.tysonjenkins.dev
+
+  # Keep secrets out of this file with references. Write $${ for a literal ${.
+  [services.env]
+  LOG_LEVEL = "info"
+  DATABASE_URL = "${database.primary.uri}"
+  # API_KEY = "${API_KEY}"                 # a variable from your shell
+  # TOKEN = "${file:secrets/token}"        # a file, relative to this one
+  # CACHE_HOST = "${service.cache.private_domain}"
 
   [services.volume]
   mount_path = "/data"
@@ -152,8 +161,55 @@ engine = "postgres"
 storage_gb = 20
 ```
 
-`config apply` **only creates**. It never updates or deletes, and it stops
-without changing anything if a name in the file already exists in the project.
+```sh
+tysoncloud config validate          # check the file without contacting the API
+tysoncloud config apply --dry-run   # see what would happen
+tysoncloud config apply             # see it, confirm, and do it
+```
+
+### What apply does
+
+It matches services and databases by name, creates what's missing and changes
+only what differs. It shows the plan first, naming changed variables without their
+values, and asks before doing anything; scripts need `--yes`.
+
+- **Nothing is deleted.** Services, databases, volumes and variables that aren't
+  in the file are kept and listed in the plan. Renaming something in the file
+  creates a second one.
+- **A setting you leave out is left alone.** Removing `domain`, `public` or
+  `storage_gb` doesn't reset it, and removing a variable doesn't unset it. Use
+  `services edit` for that.
+- **Changing a service restarts it.** Unchanged services aren't touched.
+- **Some changes are refused**, before anything happens: shrinking a database,
+  changing its engine, or changing a volume's size or mount path (that would mean
+  detaching it, which deletes its data). Growing a database is fine.
+- **If a step fails**, it says what was applied and what wasn't. Run it again to
+  continue.
+- GitHub services can't be described in the file.
+
+### References
+
+Env values can take secrets and addresses from elsewhere, so the file is safe to
+commit:
+
+| Reference | Value |
+|---|---|
+| `${NAME}` | The variable `NAME` from your shell; an error if it isn't set |
+| `${file:path}` | A file's contents, without its final line break. Paths are relative to the config file |
+| `${database.<name>.<field>}` | A database's `private_domain`, `port`, `host`, `dbname`, `username`, `password`, `uri` or `jdbc-uri` |
+| `${service.<name>.private_domain}` | Where a service answers inside the project |
+
+A reference can be part of a longer value, such as
+`"http://${service.api.private_domain}:8080"`. Write `$${` for a literal `${`; any
+other `$` is left as it is. Databases and services are created before whatever
+refers to them, so two new services can't refer to each other.
+
+References are filled in when you apply. If a secret or a database password
+changes, the next apply updates the services that use it. Values can't contain line
+breaks.
+
+The dashboard takes the same format but only creates, and can't fill in
+references.
 
 ## Logging in
 

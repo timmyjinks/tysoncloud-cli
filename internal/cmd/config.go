@@ -5,16 +5,16 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"slices"
-	"strings"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
 	"github.com/timmyjinks/tysoncloud-cli/internal/config"
+	"github.com/timmyjinks/tysoncloud-cli/internal/output"
 )
 
 func (a *app) configCmd() *cobra.Command {
-	return group("config", "Create services and databases from a "+config.DefaultFile+" file",
+	return group("config", "Create and update services and databases from a "+config.DefaultFile+" file",
 		a.configInit(), a.configValidate(), a.configApply())
 }
 
@@ -49,22 +49,29 @@ func (a *app) configInit() *cobra.Command {
 	return cmd
 }
 
-// readConfig loads and validates a config file, printing any problems.
-func (a *app) readConfig(file string) (string, config.Project, error) {
+// readConfig loads and validates a config file.
+func readConfig(file string) (config.Project, []config.Issue, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return "", config.Project{}, err
+		return config.Project{}, nil, err
 	}
-	content := string(data)
-	parsed, issues := config.ParseProject(content)
-	if len(issues) > 0 {
-		a.message("%s:", file)
-		for _, issue := range issues {
-			a.issue(issue.Line, issue.Message)
-		}
-		return "", parsed, fmt.Errorf("%s has %d problem(s)", file, len(issues))
+	parsed, issues := config.ParseProject(string(data))
+	return parsed, issues, nil
+}
+
+func (a *app) printIssues(file string, issues []config.Issue) error {
+	if len(issues) == 0 {
+		return nil
 	}
-	return content, parsed, nil
+	a.message("%s:", file)
+	for _, issue := range issues {
+		a.issue(issue.Line, issue.Message)
+	}
+	return invalidConfig(file, issues)
+}
+
+func invalidConfig(file string, issues []config.Issue) error {
+	return fmt.Errorf("%s has %d problem(s)", file, len(issues))
 }
 
 func (a *app) configValidate() *cobra.Command {
@@ -74,7 +81,27 @@ func (a *app) configValidate() *cobra.Command {
 		Short: "Check a config file without contacting the API",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			if _, _, err := a.readConfig(file); err != nil {
+			_, issues, err := readConfig(file)
+			if err != nil {
+				return err
+			}
+			if a.json {
+				if issues == nil {
+					issues = []config.Issue{}
+				}
+				if err := output.JSON(a.out, struct {
+					File   string         `json:"file"`
+					Valid  bool           `json:"valid"`
+					Issues []config.Issue `json:"issues"`
+				}{file, len(issues) == 0, issues}); err != nil {
+					return err
+				}
+				if len(issues) > 0 {
+					return invalidConfig(file, issues)
+				}
+				return nil
+			}
+			if err := a.printIssues(file, issues); err != nil {
 				return err
 			}
 			a.message("%s is valid.", file)
@@ -85,27 +112,36 @@ func (a *app) configValidate() *cobra.Command {
 	return cmd
 }
 
-func nameTaken[T any](name string, items []T, k key[T]) bool {
-	return slices.ContainsFunc(items, func(item T) bool {
-		_, existing := k(item)
-		return existing == name
-	})
-}
-
 func (a *app) configApply() *cobra.Command {
 	var file string
-	var yes bool
+	var yes, dryRun bool
 	cmd := &cobra.Command{
 		Use:   "apply",
-		Short: "Create everything in a config file (never updates or deletes)",
-		Long: `Create the services, volumes and databases in a config file.
+		Short: "Create and update what's in a config file (never deletes)",
+		Long: `Make the project match the services, volumes and databases in a config file.
 
-This only creates. It never updates or deletes anything, and it stops without
-making changes if any name in the file already exists in the project.`,
-		Args: cobra.NoArgs,
+Things are matched by name. What's missing is created and what differs is
+changed; you see the plan before anything happens. Nothing is ever deleted:
+services, databases, volumes and variables that aren't in the file are kept, and
+so is any setting the file leaves out. Changing a service restarts it.
+
+An env value can take secrets and addresses from elsewhere:
+
+  ${NAME}                             a variable from your shell
+  ${file:path}                        a file, relative to the config file
+  ${database.<name>.<field>}          private_domain, port, host, dbname,
+                                      username, password, uri or jdbc-uri
+  ${service.<name>.private_domain}    where a service answers inside the project
+
+Write $${ for a literal ${.`,
+		Example: "  tysoncloud config apply --dry-run\n  tysoncloud config apply --yes",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			content, parsed, err := a.readConfig(file)
+			parsed, issues, err := readConfig(file)
 			if err != nil {
+				return err
+			}
+			if err := a.printIssues(file, issues); err != nil {
 				return err
 			}
 
@@ -114,86 +150,44 @@ making changes if any name in the file already exists in the project.`,
 			if err != nil {
 				return err
 			}
-			services, err := client.Services(ctx, project.ID)
-			if err != nil {
+			p := &planner{a: a, client: client, project: project, file: parsed, dir: filepath.Dir(file), creds: map[string]map[string]string{}}
+			if err := p.build(ctx); err != nil {
 				return err
 			}
-			databases, err := client.Databases(ctx, project.ID)
-			if err != nil {
-				return err
-			}
-
-			var taken []string
-			for _, s := range parsed.Services {
-				if nameTaken(s.Name, services, serviceKey) {
-					taken = append(taken, fmt.Sprintf("service %q", s.Name))
-				}
-			}
-			for _, d := range parsed.Databases {
-				if nameTaken(d.Name, databases, databaseKey) {
-					taken = append(taken, fmt.Sprintf("database %q", d.Name))
-				}
-			}
-			var private []string
-			for _, s := range parsed.Services {
-				if isPrivate(s.Public) {
-					private = append(private, s.Name)
-				}
-			}
-			if len(private) > 0 {
+			if p.needPrivate {
 				if err := requirePrivateServices(ctx, client); err != nil {
 					return err
 				}
 			}
-			if len(taken) > 0 {
-				return fmt.Errorf("already in project %q: %s. Config apply only creates, so nothing was changed", project.Name, strings.Join(taken, ", "))
+			if len(p.problems) > 0 {
+				a.message("Can't apply %s to project %q:", file, project.Name)
+				for _, problem := range p.problems {
+					a.issue(0, problem)
+				}
+				return fmt.Errorf("%d problem(s); nothing was changed", len(p.problems))
 			}
 
-			a.message("This will create in project %q:", project.Name)
-			for _, s := range parsed.Services {
-				line := fmt.Sprintf("  service %q from %s on port %d", s.Name, s.Image, s.Port)
-				if isPrivate(s.Public) {
-					line += ", private"
-				}
-				if s.Volume != nil {
-					line += fmt.Sprintf(", with a %s volume at %s", gigabytes(s.Volume.StorageGB), s.Volume.MountPath)
-				}
-				a.message("%s", line)
+			p.print()
+			switch {
+			case dryRun:
+				a.message("Dry run: nothing was changed.")
+				return nil
+			case len(p.steps) == 0:
+				a.message("Nothing to change.")
+				return nil
 			}
-			for _, d := range parsed.Databases {
-				size := d.StorageGB
-				if size == 0 {
-					size = unsetStorageGB
-				}
-				a.message("  database %q (%s, %s)", d.Name, d.Engine, gigabytes(size))
-			}
-			if err := a.confirm(yes, "Create these?"); err != nil {
+			if err := a.confirm(yes, "Apply these changes?"); err != nil {
 				return err
 			}
-
-			if err := client.ApplyConfig(ctx, project.ID, content); err != nil {
+			if err := p.run(ctx); err != nil {
 				return err
 			}
-			if len(private) > 0 {
-				created, err := client.Services(ctx, project.ID)
-				if err != nil {
-					return fmt.Errorf("created everything, but couldn't check that the private services are private: %w", err)
-				}
-				var problems []error
-				for _, s := range created {
-					if slices.Contains(private, s.Name) {
-						problems = append(problems, confirmPrivate(s.Name, s.Public))
-					}
-				}
-				if err := errors.Join(problems...); err != nil {
-					return err
-				}
-			}
-			a.message("Created %d service(s) and %d database(s).", len(parsed.Services), len(parsed.Databases))
+			a.message("Applied %s.", file)
 			return nil
 		},
 	}
 	fileFlag(cmd, &file)
 	yesFlag(cmd, &yes)
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show the plan and change nothing")
 	return cmd
 }

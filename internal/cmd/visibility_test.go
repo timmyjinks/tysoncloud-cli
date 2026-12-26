@@ -139,7 +139,7 @@ func TestConfigPrivateService(t *testing.T) {
 	if err := os.WriteFile(config.DefaultFile, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, stderr := h.ok("config", "apply", "--yes"); !strings.Contains(stderr, "on port 6379, private") || strings.Contains(stderr, "on port 80, private") {
+	if _, stderr := h.ok("config", "apply", "--yes"); !strings.Contains(stderr, "port 6379\n               private\n") || strings.Count(stderr, "private\n") != 1 {
 		t.Errorf("apply said %s", stderr)
 	}
 	if out, _ := h.ok("services", "list"); strings.Count(out, "(private)") != 1 {

@@ -5,15 +5,14 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 
 	"github.com/spf13/cobra"
-)
 
-var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	"github.com/timmyjinks/tysoncloud-cli/internal/config"
+)
 
 // envFlags are the ways to set environment variables on the command line.
 type envFlags struct {
@@ -54,7 +53,7 @@ func (f *envFlags) apply(current map[string]string) (map[string]string, error) {
 	}
 	for _, pair := range f.set {
 		key, value, ok := strings.Cut(pair, "=")
-		if !ok || !envKey.MatchString(key) {
+		if !ok || !config.EnvKey.MatchString(key) {
 			// The pair might be a bare secret, so don't repeat it.
 			return nil, errors.New("--env needs KEY=value, where KEY uses letters, digits and underscores")
 		}
@@ -84,7 +83,7 @@ func readEnvFile(path string, into map[string]string) error {
 		}
 		key, value, ok := strings.Cut(strings.TrimPrefix(line, "export "), "=")
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-		if !ok || !envKey.MatchString(key) {
+		if !ok || !config.EnvKey.MatchString(key) {
 			return fmt.Errorf("--env-file: %s line %d isn't KEY=value", path, i+1)
 		}
 		if n := len(value); n >= 2 && (value[0] == '"' || value[0] == '\'') && value[n-1] == value[0] {
@@ -101,7 +100,7 @@ func readEnvFile(path string, into map[string]string) error {
 func (a *app) formatEnv(env map[string]string) (string, error) {
 	lines := make([]string, 0, len(env))
 	for _, key := range slices.Sorted(maps.Keys(env)) {
-		if !envKey.MatchString(key) {
+		if !config.EnvKey.MatchString(key) {
 			return "", fmt.Errorf("the API can't save a variable named %q; rename or --unset-env it first", key)
 		}
 		value := strings.Trim(env[key], "\r\n")
