@@ -192,6 +192,12 @@ func TestServiceLifecycle(t *testing.T) {
 	if out, _ := h.ok("services", "logs", "web", "--json"); !strings.HasPrefix(out, `{"message":"starting"}`+"\n") {
 		t.Errorf("logs --json: %q", out)
 	}
+	if out, stderr := h.ok("services", "logs", "web", "--previous"); out != "panic: boom\n" || strings.Contains(stderr, "ended") {
+		t.Errorf("logs --previous: %q, %q", out, stderr)
+	}
+	h.api.NoPreviousLogs = true
+	h.fails("can't show previous logs", "services", "logs", "web", "--previous")
+	h.api.NoPreviousLogs = false
 	h.fails("build registry", "services", "create", "x", "--image", "registry.internal/x", "--port", "80")
 
 	h.fails("--yes", "services", "delete", "web")
