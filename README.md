@@ -42,7 +42,7 @@ tysoncloud services logs web
 | `services` | `list`, `get`, `create`, `edit`, `delete`, `logs`, `ssh`, `proxy` |
 | `github` | `status`, `repos` |
 | `github services` | `list`, `get`, `create`, `edit`, `delete`, `redeploy`, `logs`, `ssh`, `proxy` |
-| `databases` | `list`, `get`, `create`, `edit`, `delete`, `proxy` |
+| `databases` | `list`, `get`, `create`, `edit`, `delete`, `logs`, `proxy` |
 | `volumes` | `get`, `attach`, `detach` |
 | `config` | `init`, `validate`, `apply` |
 
@@ -58,6 +58,16 @@ tysoncloud services logs web
 - `--env-file` takes `KEY=value` lines. Blank lines and `#` comments are skipped,
   and one pair of quotes around a value is removed. Values can't contain line
   breaks.
+
+## Database status
+
+`databases list` and `get` show whether a database is `running`, `pending`,
+`failed` or `unknown`. New ones take a little while to accept connections. If one
+doesn't get there, `databases logs` says why:
+
+```sh
+tysoncloud databases logs primary
+```
 
 ## Connecting to a database
 

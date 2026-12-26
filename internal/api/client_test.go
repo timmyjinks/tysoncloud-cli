@@ -160,3 +160,11 @@ func TestLogsNotFound(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestDatabaseLogsOnAnOlderAPI(t *testing.T) {
+	c, _, _ := setup(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusMethodNotAllowed) })
+	err := c.DatabaseLogs(context.Background(), "p", "d", func(string) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "doesn't support database logs") {
+		t.Errorf("err = %v", err)
+	}
+}

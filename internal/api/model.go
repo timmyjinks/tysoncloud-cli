@@ -111,7 +111,10 @@ type Database struct {
 	StorageGB      int               `json:"storage"`
 	InternalDomain string            `json:"internal_domain"`
 	Env            map[string]string `json:"env,omitempty"`
-	CreatedAt      time.Time         `json:"created_at,omitzero"`
+	// Status and StatusReason are missing from older APIs.
+	Status       string    `json:"status,omitempty"`
+	StatusReason string    `json:"status_reason,omitempty"`
+	CreatedAt    time.Time `json:"created_at,omitzero"`
 }
 
 // DatabaseSpec is the body for both create and update; the API needs all three
