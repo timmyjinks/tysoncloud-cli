@@ -31,6 +31,7 @@ tysoncloud projects use demo
 tysoncloud services create web --image nginx:latest --port 80 --env LOG_LEVEL=info
 tysoncloud services edit web --image nginx:1.29    # everything else stays the same
 tysoncloud services logs web
+tysoncloud services logs web --previous   # what it printed before it last stopped
 ```
 
 ## Commands
@@ -49,6 +50,8 @@ tysoncloud services logs web
 - The project comes from `--project`, then `TYSONCLOUD_PROJECT`, then
   `projects use`.
 - Projects, services and databases can be given by name or ID.
+- `logs` shows why a crashed container stopped and its last lines. `--previous`
+  gets those after it has recovered, until the next deploy.
 - `--json` prints JSON. Data goes to stdout and messages to stderr, and `create`
   prints the new ID, so `id=$(tysoncloud services create ...)` works.
 - Deleting, detaching a volume and `config apply` ask first. Scripts need

@@ -30,6 +30,8 @@ type Server struct {
 	URL string
 	// ConfigError, when set, is the answer to config apply.
 	ConfigError string
+	// NoPreviousLogs makes it an older API that ignores "previous".
+	NoPreviousLogs bool
 
 	mu       sync.Mutex
 	accept   func(token string) bool
@@ -199,6 +201,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.requests = append(s.requests, Request{r.Method, r.URL.Path, body})
 
 	switch {
+	case parts[0] == "features":
+		if s.NoPreviousLogs {
+			w.WriteHeader(http.StatusMethodNotAllowed) // what its router answers
+			return
+		}
+		reply(w, 200, Object{"previous_logs": true})
 	case parts[0] == "github":
 		s.github(w, parts)
 	case parts[0] == "projects" && len(parts) <= 2:
@@ -387,7 +395,11 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request, parts []string) {
 		return
 	}
 	defer ws.Close()
-	for _, line := range []string{"starting", "ready"} {
+	lines := []string{"starting", "ready"}
+	if r.URL.Query().Get("previous") == "true" && !s.NoPreviousLogs {
+		lines = []string{"panic: boom"}
+	}
+	for _, line := range lines {
 		_ = ws.WriteJSON(map[string]string{"message": line})
 	}
 }
