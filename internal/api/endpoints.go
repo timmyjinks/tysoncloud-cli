@@ -114,6 +114,10 @@ func (c *Client) Database(ctx context.Context, id string) (Database, error) {
 	return one[Database](ctx, c, "GET", path("databases", id), nil)
 }
 
+func (c *Client) DatabaseUsage(ctx context.Context, id string) (DatabaseUsage, error) {
+	return one[DatabaseUsage](ctx, c, "GET", path("databases", id, "usage"), nil)
+}
+
 func (c *Client) CreateDatabase(ctx context.Context, project string, in DatabaseSpec) error {
 	return c.do(ctx, "POST", path("projects", project, "databases"), in, nil)
 }

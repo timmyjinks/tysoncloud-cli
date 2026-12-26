@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -14,6 +15,8 @@ import (
 
 // unsetStorageGB is what the API provisions when a database has no size.
 const unsetStorageGB = 5
+
+const usageTimeout = 5 * time.Second
 
 func (a *app) databasesCmd() *cobra.Command {
 	c := group("databases", "Manage databases",
@@ -63,7 +66,7 @@ func (a *app) databasesGet() *cobra.Command {
 	var show bool
 	cmd := &cobra.Command{
 		Use:               "get <database>",
-		Short:             "Show a database and its connection details",
+		Short:             "Show a database, its size and its connection details",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeDatabases,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -76,12 +79,16 @@ func (a *app) databasesGet() *cobra.Command {
 				return err
 			}
 			d.Env = maskEnv(d.Env, show)
+			usage := databaseUsage(cmd.Context(), client, d.ID)
+			d.Usage = &usage
 			if a.json {
 				return output.JSON(a.out, d)
 			}
 			if err := output.Fields(a.out,
 				[2]string{"Name", d.Name}, [2]string{"ID", d.ID}, [2]string{"Engine", d.Engine},
 				[2]string{"Storage", gigabytes(d.StorageGB)},
+				[2]string{"Data size", usedSize(usage, usage.DataBytes)},
+				[2]string{"WAL size", usedSize(usage, usage.WALBytes)},
 				[2]string{"Private domain", d.InternalDomain}, [2]string{"Port", strconv.Itoa(d.Port)},
 			); err != nil {
 				return err
@@ -92,6 +99,35 @@ func (a *app) databasesGet() *cobra.Command {
 	}
 	showSecretsFlag(cmd, &show)
 	return cmd
+}
+
+// databaseUsage never fails: sizes are extra, and an older API or a database
+// that doesn't answer shouldn't hide the connection details.
+func databaseUsage(ctx context.Context, client *api.Client, id string) api.DatabaseUsage {
+	ctx, cancel := context.WithTimeout(ctx, usageTimeout)
+	defer cancel()
+	usage, err := client.DatabaseUsage(ctx, id)
+	if err != nil {
+		return api.DatabaseUsage{}
+	}
+	return usage
+}
+
+// usedSize formats in binary units, which is how storage is provisioned.
+func usedSize(usage api.DatabaseUsage, bytes *int64) string {
+	if !usage.Available || bytes == nil {
+		return "unavailable"
+	}
+	units := []string{"B", "KB", "MB", "GB", "TB"}
+	value, unit := float64(*bytes), 0
+	for value >= 1024 && unit < len(units)-1 {
+		value /= 1024
+		unit++
+	}
+	if unit == 0 {
+		return fmt.Sprintf("%d B", *bytes)
+	}
+	return fmt.Sprintf("%.1f %s", value, units[unit])
 }
 
 func (a *app) databasesCreate() *cobra.Command {

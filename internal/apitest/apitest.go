@@ -38,7 +38,10 @@ type Server struct {
 	projects []Object
 	children map[string][]Object // "services", "github_services", "databases"
 	volumes  map[string]Object   // by service ID
-	Github   bool                // connected
+	// Usage is what each database reports, by ID. A database without an entry
+	// answers 404, as an API older than the endpoint does.
+	Usage  map[string]Object
+	Github bool // connected
 }
 
 func New(t testing.TB) *Server {
@@ -46,6 +49,7 @@ func New(t testing.TB) *Server {
 		accept:   func(token string) bool { return token == "good" },
 		children: map[string][]Object{},
 		volumes:  map[string]Object{},
+		Usage:    map[string]Object{},
 		Github:   true,
 	}
 	srv := httptest.NewServer(s)
@@ -211,6 +215,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fail(w, 404, "This service doesn't have a volume attached.")
+	case parts[0] == "databases" && len(parts) == 3 && parts[2] == "usage":
+		if u := s.Usage[parts[1]]; u != nil {
+			reply(w, 200, u)
+			return
+		}
+		w.WriteHeader(404)
 	case len(parts) == 2:
 		if o := s.find(parts[0], parts[1]); o != nil {
 			reply(w, 200, o)

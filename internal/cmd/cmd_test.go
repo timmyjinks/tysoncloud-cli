@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -258,6 +259,38 @@ func TestDatabases(t *testing.T) {
 	}
 	h.fails("can't shrink", "databases", "edit", "primary", "--storage", "5")
 	h.ok("databases", "delete", id, "--yes")
+}
+
+func TestDatabaseUsage(t *testing.T) {
+	h := newHarness(t)
+	id, _ := h.ok("databases", "create", "main", "--storage", "10")
+	id = strings.TrimSpace(id)
+
+	// An API without the endpoint still shows the database.
+	out, _ := h.ok("databases", "get", "main")
+	if !regexp.MustCompile(`Data size:\s+unavailable`).MatchString(out) || !strings.Contains(out, "10 GB") {
+		t.Errorf("no usage endpoint:\n%s", out)
+	}
+	if out, _ := h.ok("databases", "get", "main", "--json"); !strings.Contains(out, `"available": false`) {
+		t.Errorf("no usage endpoint, json:\n%s", out)
+	}
+
+	h.api.Usage[id] = apitest.Object{"available": true, "data_bytes": 40_000_000, "wal_bytes": 512}
+	out, _ = h.ok("databases", "get", "main")
+	for _, want := range []string{`Data size:\s+38\.1 MB`, `WAL size:\s+512 B`} {
+		if !regexp.MustCompile(want).MatchString(out) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "%") {
+		t.Errorf("sizes must not be shown as a share of the storage:\n%s", out)
+	}
+	if out, _ := h.ok("databases", "get", "main", "--json"); !strings.Contains(out, `"data_bytes": 40000000`) {
+		t.Errorf("json:\n%s", out)
+	}
+	if out, _ := h.ok("databases", "list", "--json"); strings.Contains(out, "usage") {
+		t.Errorf("list must not fetch usage:\n%s", out)
+	}
 }
 
 func TestVolumes(t *testing.T) {
