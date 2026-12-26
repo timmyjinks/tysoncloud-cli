@@ -117,7 +117,7 @@ func (a *app) databasesCreate() *cobra.Command {
 				func() ([]api.Database, error) { return client.Databases(ctx, project.ID) }, databaseKey,
 				func() error {
 					return client.CreateDatabase(ctx, project.ID, api.DatabaseSpec{Name: args[0], Engine: engine, StorageGB: storage})
-				})
+				}, nil)
 		},
 	}
 	cmd.Flags().StringVar(&engine, "engine", "postgres", "database engine")

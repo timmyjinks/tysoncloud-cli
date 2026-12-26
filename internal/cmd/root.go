@@ -253,8 +253,9 @@ func resolve[T any](kind, ref string, items []T, k key[T]) (T, error) {
 }
 
 // create runs post and reports the new item's ID, which the API doesn't return,
-// by comparing the list before and after. The ID goes to stdout for scripts.
-func create[T any](a *app, kind, name string, list func() ([]T, error), k key[T], post func() error) error {
+// by comparing the list before and after. The ID goes to stdout for scripts. check
+// looks at the new item, after the ID is printed.
+func create[T any](a *app, kind, name string, list func() ([]T, error), k key[T], post func() error, check func(T) error) error {
 	before, err := list()
 	if err != nil {
 		return err
@@ -285,7 +286,10 @@ func create[T any](a *app, kind, name string, list func() ([]T, error), k key[T]
 		return nil
 	}
 	id, _ := k(added[0])
-	return a.created(added[0], id)
+	if err := a.created(added[0], id); err != nil || check == nil {
+		return err
+	}
+	return check(added[0])
 }
 
 func (a *app) created(item any, id string) error {

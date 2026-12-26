@@ -134,6 +134,17 @@ making changes if any name in the file already exists in the project.`,
 					taken = append(taken, fmt.Sprintf("database %q", d.Name))
 				}
 			}
+			var private []string
+			for _, s := range parsed.Services {
+				if isPrivate(s.Public) {
+					private = append(private, s.Name)
+				}
+			}
+			if len(private) > 0 {
+				if err := requirePrivateServices(ctx, client); err != nil {
+					return err
+				}
+			}
 			if len(taken) > 0 {
 				return fmt.Errorf("already in project %q: %s. Config apply only creates, so nothing was changed", project.Name, strings.Join(taken, ", "))
 			}
@@ -141,6 +152,9 @@ making changes if any name in the file already exists in the project.`,
 			a.message("This will create in project %q:", project.Name)
 			for _, s := range parsed.Services {
 				line := fmt.Sprintf("  service %q from %s on port %d", s.Name, s.Image, s.Port)
+				if isPrivate(s.Public) {
+					line += ", private"
+				}
 				if s.Volume != nil {
 					line += fmt.Sprintf(", with a %s volume at %s", gigabytes(s.Volume.StorageGB), s.Volume.MountPath)
 				}
@@ -159,6 +173,21 @@ making changes if any name in the file already exists in the project.`,
 
 			if err := client.ApplyConfig(ctx, project.ID, content); err != nil {
 				return err
+			}
+			if len(private) > 0 {
+				created, err := client.Services(ctx, project.ID)
+				if err != nil {
+					return fmt.Errorf("created everything, but couldn't check that the private services are private: %w", err)
+				}
+				var problems []error
+				for _, s := range created {
+					if slices.Contains(private, s.Name) {
+						problems = append(problems, confirmPrivate(s.Name, s.Public))
+					}
+				}
+				if err := errors.Join(problems...); err != nil {
+					return err
+				}
 			}
 			a.message("Created %d service(s) and %d database(s).", len(parsed.Services), len(parsed.Databases))
 			return nil

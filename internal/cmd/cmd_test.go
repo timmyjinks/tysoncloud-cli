@@ -331,16 +331,16 @@ func TestConfig(t *testing.T) {
 	if w := h.api.Writes(); len(w) != 0 {
 		t.Fatalf("sent %v before confirming", w)
 	}
+	h.api.ConfigError = `{"error":"The config has some problems.","issues":[{"line":3,"message":"Nope."}]}`
+	h.fails("line 3: Nope.", "config", "apply", "--yes")
+
+	h.api.ConfigError = ""
 	h.ok("config", "apply", "--yes")
 	if w := h.lastWrite(); !strings.HasSuffix(w.Path, "/config") || w.Body["content"] != config.Example {
 		t.Errorf("sent %v", w)
 	}
 
-	h.api.ConfigError = `{"error":"The config has some problems.","issues":[{"line":3,"message":"Nope."}]}`
-	h.fails("line 3: Nope.", "config", "apply", "--yes")
-
 	before := len(h.api.Writes())
-	h.web(nil)
 	h.add("databases", apitest.Object{"name": "primary", "engine": "postgres"})
 	h.fails(`service "web", database "primary"`, "config", "apply", "--yes")
 	if len(h.api.Writes()) != before {

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/BurntSushi/toml"
 	"github.com/gorilla/websocket"
 )
 
@@ -30,6 +31,8 @@ type Server struct {
 	URL string
 	// ConfigError, when set, is the answer to config apply.
 	ConfigError string
+	// NoVisibility makes it an older API that ignores "public" and never returns it.
+	NoVisibility bool
 
 	mu       sync.Mutex
 	accept   func(token string) bool
@@ -85,6 +88,9 @@ func (s *Server) add(kind string, o Object) string {
 	}
 	if kind != "databases" && o["public_domain"] == nil {
 		o["public_domain"] = "tc-" + id + domainSuffix
+	}
+	if kind != "databases" && o["public"] == nil && !s.NoVisibility {
+		o["public"] = true
 	}
 	if o["env"] == nil {
 		o["env"] = map[string]string{}
@@ -199,6 +205,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.requests = append(s.requests, Request{r.Method, r.URL.Path, body})
 
 	switch {
+	case parts[0] == "features":
+		if s.NoVisibility {
+			w.WriteHeader(http.StatusMethodNotAllowed) // what its router answers
+			return
+		}
+		reply(w, 200, Object{"private_services": true})
 	case parts[0] == "github":
 		s.github(w, parts)
 	case parts[0] == "projects" && len(parts) <= 2:
@@ -288,6 +300,21 @@ func (s *Server) inProject(w http.ResponseWriter, method string, parts []string,
 			_, _ = io.WriteString(w, s.ConfigError)
 			return
 		}
+		content, _ := body["content"].(string)
+		var parsed struct {
+			Services []struct {
+				Name   string
+				Public *bool
+			}
+		}
+		_, _ = toml.Decode(content, &parsed)
+		for _, service := range parsed.Services {
+			o := Object{"project_id": project, "name": service.Name}
+			if service.Public != nil && !s.NoVisibility {
+				o["public"] = *service.Public
+			}
+			s.add("services", o)
+		}
 		w.WriteHeader(201)
 		return
 	}
@@ -311,6 +338,9 @@ func (s *Server) inProject(w http.ResponseWriter, method string, parts []string,
 		case "databases":
 			o["engine"], o["storage"], o["port"] = body["engine"], body["storage_gb"], 5432
 			o["env"] = map[string]string{"username": "app", "dbname": "app", "password": "db-secret"}
+		}
+		if kind != "databases" && !s.NoVisibility {
+			o["public"] = body["public"]
 		}
 		id := s.add(kind, o)
 		if kind != "databases" {
@@ -357,6 +387,9 @@ func (s *Server) inProject(w http.ResponseWriter, method string, parts []string,
 			return
 		}
 		o["port"], o["env"] = body["port"], parseEnv(body["env"])
+		if body["public"] != nil && !s.NoVisibility {
+			o["public"] = body["public"]
+		}
 		if kind == "services" {
 			o["image"], o["public_domain"] = body["image"], domain(body["domain"], id)
 			return

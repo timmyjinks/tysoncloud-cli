@@ -76,7 +76,7 @@ func (a *app) projectsCreate() *cobra.Command {
 			ctx := cmd.Context()
 			return create(a, "project", args[0],
 				func() ([]api.Project, error) { return client.Projects(ctx) }, projectKey,
-				func() error { return client.CreateProject(ctx, args[0]) })
+				func() error { return client.CreateProject(ctx, args[0]) }, nil)
 		},
 	}
 }
