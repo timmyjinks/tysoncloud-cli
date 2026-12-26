@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", ".github/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yaml
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0 # the version comes from the tags and commits
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+
+      # Minor if any commit since the last tag starts with "feat", else patch.
+      # Leaves VERSION unset if this commit is already released.
+      - name: Pick the version
+        run: |
+          last=$(git tag --list 'v*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
+          if [ -z "$last" ]; then
+            version=v0.1.0
+          elif git merge-base --is-ancestor HEAD "$last"; then
+            echo "Already released in $last"
+            exit 0
+          else
+            IFS=. read -r major minor patch <<< "${last#v}"
+            feats=$(git log --format=%s "$last..HEAD" | grep -c '^feat' || true)
+            if [ "$feats" -gt 0 ]; then
+              version=v$major.$((minor + 1)).0
+            else
+              version=v$major.$minor.$((patch + 1))
+            fi
+          fi
+          echo "VERSION=$version" | tee -a "$GITHUB_ENV"
+
+      - name: Build
+        if: env.VERSION
+        env:
+          CGO_ENABLED: 0
+        run: |
+          for os in linux darwin windows; do
+            for arch in amd64 arm64; do
+              ext=; [ "$os" != windows ] || ext=.exe
+              GOOS=$os GOARCH=$arch go build -trimpath \
+                -ldflags "-s -w -X github.com/timmyjinks/tysoncloud-cli/internal/config.Version=$VERSION" \
+                -o "dist/tysoncloud-$os-$arch$ext" ./cmd/tysoncloud
+            done
+          done
+          (cd dist && sha256sum tysoncloud-* > checksums.txt)
+          dist/tysoncloud-linux-amd64 --version | grep -F "$VERSION"
+
+      - name: Publish
+        if: env.VERSION
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$VERSION" dist/* --target "$GITHUB_SHA" --title "$VERSION" --generate-notes

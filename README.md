@@ -8,7 +8,21 @@ what the dashboard does, as you, through the public API.
 
 ## Install
 
-Needs Go 1.26 or newer.
+Download a binary from the
+[latest release](https://github.com/timmyjinks/tysoncloud-cli/releases/latest).
+On Linux (amd64):
+
+```sh
+curl -fLo tysoncloud https://github.com/timmyjinks/tysoncloud-cli/releases/latest/download/tysoncloud-linux-amd64
+chmod +x tysoncloud
+sudo mv tysoncloud /usr/local/bin/
+```
+
+There are also `linux-arm64`, `darwin-amd64`, `darwin-arm64`, `windows-amd64.exe`
+and `windows-arm64.exe` builds, and a `checksums.txt`. Each push to `main` that
+changes code makes a new release.
+
+To build it yourself, you need Go 1.26 or newer:
 
 ```sh
 go build -o bin/tysoncloud ./cmd/tysoncloud
