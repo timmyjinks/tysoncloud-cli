@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +17,17 @@ import (
 
 	"github.com/timmyjinks/tysoncloud-cli/internal/config"
 )
+
+// Clerk publishes two discovery documents. Only the OpenID one lists the
+// userinfo endpoint.
+const (
+	oauthDocument  = "oauth-authorization-server"
+	openIDDocument = "openid-configuration"
+)
+
+// ErrProfileRefused means Clerk won't share the profile with this login: it
+// lacks the scopes for it, or was ended at Clerk. A new login fixes both.
+var ErrProfileRefused = errors.New("this login isn't allowed to read your profile")
 
 var scopes = []string{"openid", "profile", "email", "offline_access"}
 
@@ -25,7 +37,7 @@ var httpClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-// provider is the part of Clerk's discovery document the CLI uses.
+// provider is the part of Clerk's discovery documents the CLI uses.
 type provider struct {
 	Issuer         string `json:"issuer"`
 	AuthURL        string `json:"authorization_endpoint"`
@@ -37,8 +49,12 @@ type provider struct {
 }
 
 func discover(ctx context.Context, clerkURL string) (provider, error) {
+	return readDiscovery(ctx, clerkURL, oauthDocument)
+}
+
+func readDiscovery(ctx context.Context, clerkURL, document string) (provider, error) {
 	var p provider
-	discoveryURL := clerkURL + "/.well-known/oauth-authorization-server"
+	discoveryURL := clerkURL + "/.well-known/" + document
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discoveryURL, nil)
 	if err != nil {
 		return p, err
@@ -192,7 +208,7 @@ type User struct {
 // Userinfo asks Clerk who an access token belongs to.
 func Userinfo(ctx context.Context, clerkURL, accessToken string) (User, error) {
 	var u User
-	p, err := discover(ctx, clerkURL)
+	p, err := readDiscovery(ctx, clerkURL, openIDDocument)
 	if err != nil {
 		return u, err
 	}
@@ -209,6 +225,9 @@ func Userinfo(ctx context.Context, clerkURL, accessToken string) (User, error) {
 		return u, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+		return u, ErrProfileRefused
+	}
 	if res.StatusCode != http.StatusOK {
 		return u, fmt.Errorf("Clerk's userinfo endpoint answered with HTTP %d", res.StatusCode)
 	}
@@ -221,6 +240,23 @@ type Claims struct {
 	Subject string `json:"sub"`
 	Email   string `json:"email"`
 	Expiry  int64  `json:"exp"`
+	Scope   string `json:"scope"`
+}
+
+// LacksProfile reports whether the token says it was issued without a scope the
+// profile needs. A token that doesn't list its scopes gets the benefit of the
+// doubt.
+func (c Claims) LacksProfile() bool {
+	granted := strings.Fields(c.Scope)
+	if len(granted) == 0 {
+		return false
+	}
+	for _, scope := range []string{"openid", "profile", "email"} {
+		if !slices.Contains(granted, scope) {
+			return true
+		}
+	}
+	return false
 }
 
 // ParseClaims reports false when the token isn't a JWT.
