@@ -110,6 +110,14 @@ doesn't get there, `databases logs` says why:
 tysoncloud databases logs primary
 ```
 
+## Database sizes
+
+`databases get` shows how much data a database holds and the size of its
+write-ahead log, which also takes up disk. Both can be half a minute old. They
+read `unavailable` while the database is starting or can't be reached, and they
+aren't a share of the storage you asked for, which may not be a hard limit. With
+`--json` they're under `usage`, in bytes. Service volumes don't report usage yet.
+
 ## Connecting to a database
 
 Databases aren't on the internet. `databases proxy` opens a port on your computer

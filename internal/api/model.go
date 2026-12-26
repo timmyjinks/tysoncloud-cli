@@ -123,6 +123,15 @@ type Database struct {
 	Status       string    `json:"status,omitempty"`
 	StatusReason string    `json:"status_reason,omitempty"`
 	CreatedAt    time.Time `json:"created_at,omitzero"`
+	// Usage is fetched separately, and only by `databases get`.
+	Usage *DatabaseUsage `json:"usage,omitempty"`
+}
+
+// DatabaseUsage has no sizes when Available is false.
+type DatabaseUsage struct {
+	Available bool   `json:"available"`
+	DataBytes *int64 `json:"data_bytes,omitempty"`
+	WALBytes  *int64 `json:"wal_bytes,omitempty"`
 }
 
 // DatabaseSpec is the body for both create and update; the API needs all three
