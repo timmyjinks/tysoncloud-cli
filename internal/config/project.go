@@ -3,25 +3,31 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
 )
 
-// Project mirrors the config the API accepts at POST /projects/{id}/config.
+// Project is a config file. The dashboard sends the same format to
+// POST /projects/{id}/config, so the backend's structs must match.
 type Project struct {
 	Services  []Service  `toml:"services"`
 	Databases []Database `toml:"databases"`
 }
 
+// Service leaves out what it doesn't set: applying keeps the current value.
 type Service struct {
-	Name   string  `toml:"name"`
-	Image  string  `toml:"image"`
-	Port   int     `toml:"port"`
-	Public *bool   `toml:"public"` // nil means public
-	Volume *Volume `toml:"volume"`
+	Name   string            `toml:"name"`
+	Image  string            `toml:"image"`
+	Port   int               `toml:"port"`
+	Public *bool             `toml:"public"` // nil means public for a new service
+	Domain *string           `toml:"domain"`
+	Env    map[string]string `toml:"env"` // values may hold references, see Expand
+	Volume *Volume           `toml:"volume"`
 }
 
 type Volume struct {
@@ -41,7 +47,16 @@ const Example = `[[services]]
 name = "web"
 image = "myorg/web:latest"
 port = 3000
-# public = false   # no public domain, only reachable inside the project
+# public = false     # no public domain, only reachable inside the project
+# domain = "shop"    # tc-shop.tysonjenkins.dev
+
+  # Keep secrets out of this file with references. Write $${ for a literal ${.
+  [services.env]
+  LOG_LEVEL = "info"
+  DATABASE_URL = "${database.primary.uri}"
+  # API_KEY = "${API_KEY}"                 # a variable from your shell
+  # TOKEN = "${file:secrets/token}"        # a file, relative to this one
+  # CACHE_HOST = "${service.cache.private_domain}"
 
   [services.volume]
   mount_path = "/data"
@@ -55,12 +70,12 @@ storage_gb = 20
 
 // Issue is one problem in a config file. Line is 0 when unknown.
 type Issue struct {
-	Line    int
-	Message string
+	Line    int    `json:"line,omitempty"`
+	Message string `json:"message"`
 }
 
-// ParseProject decodes and validates a config. The issues are everything the
-// API rejects, plus mistakes it would silently accept.
+// ParseProject decodes and validates a config. The issues are everything that
+// can be found wrong without asking the API.
 func ParseProject(content string) (Project, []Issue) {
 	var p Project
 	meta, err := toml.Decode(content, &p)
@@ -70,11 +85,7 @@ func ParseProject(content string) (Project, []Issue) {
 
 	var issues []Issue
 	for _, key := range meta.Undecoded() {
-		msg := fmt.Sprintf("Unknown key %q; the API would ignore it.", key.String())
-		if key[len(key)-1] == "env" {
-			msg += " Set variables with `tysoncloud services edit --env` after applying."
-		}
-		issues = append(issues, Issue{Message: msg})
+		issues = append(issues, Issue{Message: fmt.Sprintf("Unknown key %q.", key.String())})
 	}
 	return p, append(issues, p.validate(content)...)
 }
@@ -103,6 +114,7 @@ func (p Project) validate(content string) []Issue {
 
 	serviceLines := tableLines(content, "services")
 	seen := map[string]bool{}
+	domains := map[string]bool{}
 	for i, s := range p.Services {
 		add := func(format string, args ...any) {
 			issues = append(issues, Issue{Line: lineAt(serviceLines, i), Message: fmt.Sprintf(format, args...)})
@@ -121,6 +133,29 @@ func (p Project) validate(content string) []Issue {
 		}
 		if s.Port < 1 || s.Port > 65535 {
 			add("%s has an invalid port (must be 1 to 65535).", label)
+		}
+		if s.Domain != nil {
+			domain, ok := ParseDomain(*s.Domain)
+			switch {
+			case !ok:
+				add("%s has an invalid domain: use 1-63 lowercase letters, numbers and hyphens, or leave it out.", label)
+			case s.Public != nil && !*s.Public:
+				add("%s is private, so it can't have a domain.", label)
+			case domains[domain]:
+				add("%s uses domain %q, which another service in the file has.", label, domain)
+			}
+			domains[domain] = true
+		}
+		for _, key := range slices.Sorted(maps.Keys(s.Env)) {
+			if !EnvKey.MatchString(key) {
+				add("%s has a variable named %q; use letters, digits and underscores.", label, key)
+			}
+			if _, err := Refs(s.Env[key]); err != nil {
+				add("%s: %s %s.", label, key, err)
+			}
+			if strings.Contains(strings.Trim(s.Env[key], "\r\n"), "\n") {
+				add("%s: %s has a line break in it, which the API can't store.", label, key)
+			}
 		}
 		if s.Volume != nil {
 			if !strings.HasPrefix(s.Volume.MountPath, "/") {
@@ -157,6 +192,16 @@ func (p Project) validate(content string) []Issue {
 		}
 	}
 	return issues
+}
+
+var domainLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// ParseDomain reads a custom domain, which may be a label or a whole
+// hostname, the way the API does.
+func ParseDomain(raw string) (label string, ok bool) {
+	label = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(raw)), "tc-")
+	label, _, _ = strings.Cut(label, ".")
+	return label, domainLabel.MatchString(label)
 }
 
 var tableHeader = regexp.MustCompile(`^\s*\[\[\s*(\w+)\s*\]\]`)

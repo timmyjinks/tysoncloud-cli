@@ -2,15 +2,14 @@ package cmd
 
 import (
 	"errors"
-	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/timmyjinks/tysoncloud-cli/internal/config"
 )
 
 const domainPrefix = "tc-"
-
-var domainLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // customLabel gets <label> out of a tc-<label>.… hostname. It returns "" for a
 // generated domain, which is tc-<service ID>.… (or has no tc- prefix at all).
@@ -38,12 +37,10 @@ func domainPayload(label string) *string {
 	return &label
 }
 
-// parseDomain reads --domain, which may be a label or a whole hostname, the way
-// the API does.
+// parseDomain reads --domain.
 func parseDomain(raw string) (string, error) {
-	label := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(raw)), domainPrefix)
-	label, _, _ = strings.Cut(label, ".")
-	if !domainLabel.MatchString(label) {
+	label, ok := config.ParseDomain(raw)
+	if !ok {
 		return "", errors.New("--domain must be 1-63 lowercase letters, numbers and hyphens, and can't start or end with a hyphen")
 	}
 	return label, nil

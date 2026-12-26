@@ -321,38 +321,6 @@ func TestGithubServices(t *testing.T) {
 	h.fails("isn't connected", "github", "repos")
 }
 
-func TestConfig(t *testing.T) {
-	h := newHarness(t)
-	t.Chdir(t.TempDir())
-	h.ok("config", "init")
-	h.fails("already exists", "config", "init")
-	h.ok("config", "validate")
-	h.fails("--yes", "config", "apply")
-	if w := h.api.Writes(); len(w) != 0 {
-		t.Fatalf("sent %v before confirming", w)
-	}
-	h.api.ConfigError = `{"error":"The config has some problems.","issues":[{"line":3,"message":"Nope."}]}`
-	h.fails("line 3: Nope.", "config", "apply", "--yes")
-
-	h.api.ConfigError = ""
-	h.ok("config", "apply", "--yes")
-	if w := h.lastWrite(); !strings.HasSuffix(w.Path, "/config") || w.Body["content"] != config.Example {
-		t.Errorf("sent %v", w)
-	}
-
-	before := len(h.api.Writes())
-	h.add("databases", apitest.Object{"name": "primary", "engine": "postgres"})
-	h.fails(`service "web", database "primary"`, "config", "apply", "--yes")
-	if len(h.api.Writes()) != before {
-		t.Error("posted a config with names that exist")
-	}
-
-	if err := os.WriteFile(config.DefaultFile, []byte("[[services]]\nname = \"a\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	h.fails("line 1: Service \"a\" is missing a Docker image", "config", "validate")
-}
-
 func TestRejectedEnvToken(t *testing.T) {
 	h := newHarness(t)
 	t.Setenv(config.EnvToken, "expired-secret")

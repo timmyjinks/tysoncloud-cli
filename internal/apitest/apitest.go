@@ -13,7 +13,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/BurntSushi/toml"
 	"github.com/gorilla/websocket"
 )
 
@@ -29,8 +28,12 @@ type Request struct {
 
 type Server struct {
 	URL string
-	// ConfigError, when set, is the answer to config apply.
-	ConfigError string
+	// Fail, when it returns a message, fails that write with a 500 before it
+	// changes anything.
+	Fail func(Request) string
+	// CredentialsAfter is how many times a database is fetched before its
+	// credentials exist.
+	CredentialsAfter int
 	// NoVisibility makes it an older API that ignores "public" and never returns it.
 	NoVisibility bool
 
@@ -85,6 +88,12 @@ func (s *Server) add(kind string, o Object) string {
 	if kind == "projects" {
 		s.projects = append(s.projects, o)
 		return id
+	}
+	switch {
+	case kind == "databases" && o["internal_domain"] == nil:
+		o["internal_domain"] = "db-" + id + "-rw.internal"
+	case kind != "databases" && o["private_domain"] == nil:
+		o["private_domain"] = "svc-" + id + ".internal"
 	}
 	if kind != "databases" && o["public_domain"] == nil {
 		o["public_domain"] = "tc-" + id + domainSuffix
@@ -202,7 +211,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body Object
 	data, _ := io.ReadAll(r.Body)
 	_ = json.Unmarshal(data, &body)
-	s.requests = append(s.requests, Request{r.Method, r.URL.Path, body})
+	request := Request{r.Method, r.URL.Path, body}
+	s.requests = append(s.requests, request)
+	if s.Fail != nil && r.Method != "GET" {
+		if message := s.Fail(request); message != "" {
+			fail(w, 500, message)
+			return
+		}
+	}
 
 	switch {
 	case parts[0] == "features":
@@ -225,6 +241,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "This service doesn't have a volume attached.")
 	case len(parts) == 2:
 		if o := s.find(parts[0], parts[1]); o != nil {
+			if parts[0] == "databases" && s.CredentialsAfter > 0 {
+				s.CredentialsAfter--
+				pending := Object{}
+				for k, v := range o {
+					pending[k] = v
+				}
+				pending["env"] = map[string]string{}
+				o = pending
+			}
 			reply(w, 200, o)
 			return
 		}
@@ -291,31 +316,6 @@ func (s *Server) inProject(w http.ResponseWriter, method string, parts []string,
 	project, kind := parts[1], parts[2]
 	if s.find("projects", project) == nil {
 		fail(w, 404, "We couldn't find that project.")
-		return
-	}
-
-	if kind == "config" {
-		if s.ConfigError != "" {
-			w.WriteHeader(400)
-			_, _ = io.WriteString(w, s.ConfigError)
-			return
-		}
-		content, _ := body["content"].(string)
-		var parsed struct {
-			Services []struct {
-				Name   string
-				Public *bool
-			}
-		}
-		_, _ = toml.Decode(content, &parsed)
-		for _, service := range parsed.Services {
-			o := Object{"project_id": project, "name": service.Name}
-			if service.Public != nil && !s.NoVisibility {
-				o["public"] = *service.Public
-			}
-			s.add("services", o)
-		}
-		w.WriteHeader(201)
 		return
 	}
 
