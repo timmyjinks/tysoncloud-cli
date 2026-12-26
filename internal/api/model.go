@@ -134,3 +134,8 @@ type VolumeCreate struct {
 	MountPath string `json:"mount_path"`
 	StorageGB int    `json:"storage_gb"`
 }
+
+// Features lists what the API supports beyond the first version.
+type Features struct {
+	PreviousLogs bool `json:"previous_logs"`
+}

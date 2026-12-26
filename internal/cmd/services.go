@@ -254,7 +254,8 @@ func (a *app) servicesDelete() *cobra.Command {
 }
 
 func (a *app) servicesLogs() *cobra.Command {
-	return &cobra.Command{
+	var previous bool
+	cmd := &cobra.Command{
 		Use:               "logs <service>",
 		Short:             "Follow a service's logs",
 		Long:              logsHelp,
@@ -265,7 +266,15 @@ func (a *app) servicesLogs() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.logsEnded(cmd.Context(), client.ServiceLogs(cmd.Context(), service.ProjectID, service.ID, a.printLog))
+			if previous {
+				if err := requirePreviousLogs(cmd.Context(), client); err != nil {
+					return err
+				}
+				return client.ServiceLogs(cmd.Context(), service.ProjectID, service.ID, true, a.printLog)
+			}
+			return a.logsEnded(cmd.Context(), client.ServiceLogs(cmd.Context(), service.ProjectID, service.ID, false, a.printLog))
 		},
 	}
+	previousFlag(cmd, &previous)
+	return cmd
 }

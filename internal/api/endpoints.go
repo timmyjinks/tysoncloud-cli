@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strconv"
 )
 
@@ -20,6 +22,17 @@ func one[T any](ctx context.Context, c *Client, method, path string, in any) (T,
 	var item T
 	err := c.do(ctx, method, path, in, &item)
 	return item, err
+}
+
+// Features asks what the API supports. One that predates the endpoint answers
+// 404 or 405, which means none of it.
+func (c *Client) Features(ctx context.Context) (Features, error) {
+	features, err := one[Features](ctx, c, "GET", "/features", nil)
+	var apiErr *Error
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusMethodNotAllowed) {
+		return Features{}, nil
+	}
+	return features, err
 }
 
 func (c *Client) Projects(ctx context.Context) ([]Project, error) {
@@ -62,8 +75,11 @@ func (c *Client) DeleteService(ctx context.Context, project, id string) error {
 	return c.do(ctx, "DELETE", path("projects", project, "services", id), nil, nil)
 }
 
-func (c *Client) ServiceLogs(ctx context.Context, project, id string, line func(string) error) error {
-	return c.streamLogs(ctx, path("projects", project, "services", id, "logs"), line)
+// ServiceLogs follows the logs, or with previous gets the output from before the
+// container last stopped. Check Features first: an older API ignores previous
+// and sends live logs.
+func (c *Client) ServiceLogs(ctx context.Context, project, id string, previous bool, line func(string) error) error {
+	return c.streamLogs(ctx, logsPath(path("projects", project, "services", id, "logs"), previous), line)
 }
 
 func (c *Client) GithubServices(ctx context.Context, project string) ([]GithubService, error) {
@@ -90,8 +106,11 @@ func (c *Client) DeleteGithubService(ctx context.Context, project, id string) er
 	return c.do(ctx, "DELETE", path("projects", project, "github_services", id), nil, nil)
 }
 
-func (c *Client) GithubServiceLogs(ctx context.Context, project, id string, line func(string) error) error {
-	return c.streamLogs(ctx, path("projects", project, "github_services", id, "logs"), line)
+// GithubServiceLogs follows the logs, or with previous gets the output from before the
+// container last stopped. Check Features first: an older API ignores previous
+// and sends live logs.
+func (c *Client) GithubServiceLogs(ctx context.Context, project, id string, previous bool, line func(string) error) error {
+	return c.streamLogs(ctx, logsPath(path("projects", project, "github_services", id, "logs"), previous), line)
 }
 
 func (c *Client) GithubConnections(ctx context.Context) ([]GithubConnection, error) {
@@ -136,4 +155,11 @@ func (c *Client) AttachVolume(ctx context.Context, project, service string, in V
 
 func (c *Client) DetachVolume(ctx context.Context, project, service string) error {
 	return c.do(ctx, "DELETE", path("projects", project, "services", service, "volumes"), nil, nil)
+}
+
+func logsPath(p string, previous bool) string {
+	if previous {
+		return p + "?previous=true"
+	}
+	return p
 }

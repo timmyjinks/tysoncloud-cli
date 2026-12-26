@@ -447,7 +447,8 @@ func (a *app) githubDelete() *cobra.Command {
 }
 
 func (a *app) githubLogs() *cobra.Command {
-	return &cobra.Command{
+	var previous bool
+	cmd := &cobra.Command{
 		Use:   "logs <service>",
 		Short: "Follow a GitHub service's build or runtime logs",
 		Long: logsHelp + `
@@ -461,7 +462,15 @@ finishes, run the command again to follow the app.`,
 			if err != nil {
 				return err
 			}
-			return a.logsEnded(cmd.Context(), client.GithubServiceLogs(cmd.Context(), service.ProjectID, service.ID, a.printLog))
+			if previous {
+				if err := requirePreviousLogs(cmd.Context(), client); err != nil {
+					return err
+				}
+				return client.GithubServiceLogs(cmd.Context(), service.ProjectID, service.ID, true, a.printLog)
+			}
+			return a.logsEnded(cmd.Context(), client.GithubServiceLogs(cmd.Context(), service.ProjectID, service.ID, false, a.printLog))
 		},
 	}
+	previousFlag(cmd, &previous)
+	return cmd
 }
