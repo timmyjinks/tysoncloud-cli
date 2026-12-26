@@ -18,7 +18,7 @@ const pingInterval = 30 * time.Second
 // streamLogs calls line for each log line until the server ends the stream or
 // ctx is cancelled, both of which return nil.
 func (c *Client) streamLogs(ctx context.Context, path string, line func(string) error) error {
-	conn, err := c.dialLogs(ctx, path)
+	conn, err := c.dialSocket(ctx, path, "log stream")
 	if err != nil {
 		return err
 	}
@@ -71,7 +71,9 @@ func (c *Client) streamLogs(ctx context.Context, path string, line func(string) 
 	}
 }
 
-func (c *Client) dialLogs(ctx context.Context, path string) (*websocket.Conn, error) {
+// dialSocket opens a WebSocket, refreshing the login if needed. what names it in
+// errors.
+func (c *Client) dialSocket(ctx context.Context, path, what string) (*websocket.Conn, error) {
 	token, err := c.tokens.Token(ctx)
 	if err != nil {
 		return nil, err
@@ -82,6 +84,8 @@ func (c *Client) dialLogs(ctx context.Context, path string) (*websocket.Conn, er
 		dialer := websocket.Dialer{
 			Proxy:            http.ProxyFromEnvironment,
 			HandshakeTimeout: 30 * time.Second,
+			ReadBufferSize:   tunnelBufferSize,
+			WriteBufferSize:  tunnelBufferSize,
 			// The token travels as a subprotocol, which is how the API expects it.
 			Subprotocols: []string{"bearer", token},
 		}
@@ -93,7 +97,7 @@ func (c *Client) dialLogs(ctx context.Context, path string) (*websocket.Conn, er
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			return nil, fmt.Errorf("couldn't open the log stream: %w", err)
+			return nil, fmt.Errorf("couldn't open the %s: %w", what, err)
 		}
 
 		body, _ := io.ReadAll(io.LimitReader(res.Body, 1024))

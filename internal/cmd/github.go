@@ -18,7 +18,7 @@ var errNoGithub = errors.New("GitHub isn't connected; connect it in the dashboar
 
 func (a *app) githubCmd() *cobra.Command {
 	services := group("services", "Manage services built from GitHub repositories",
-		a.githubList(), a.githubGet(), a.githubCreate(), a.githubEdit(), a.githubDelete(), a.githubRedeploy(), a.githubLogs())
+		a.githubList(), a.githubGet(), a.githubCreate(), a.githubEdit(), a.githubDelete(), a.githubRedeploy(), a.githubLogs(), a.githubProxy(), a.githubSSH())
 	services.Aliases = []string{"service"}
 	return group("github", "Deploy from GitHub repositories", a.githubStatus(), a.githubRepos(), services)
 }
