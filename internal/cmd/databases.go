@@ -17,7 +17,7 @@ const unsetStorageGB = 5
 
 func (a *app) databasesCmd() *cobra.Command {
 	c := group("databases", "Manage databases",
-		a.databasesList(), a.databasesGet(), a.databasesCreate(), a.databasesEdit(), a.databasesDelete(), a.databasesProxy())
+		a.databasesList(), a.databasesGet(), a.databasesCreate(), a.databasesEdit(), a.databasesDelete(), a.databasesLogs(), a.databasesProxy())
 	c.Aliases = []string{"database", "db"}
 	return c
 }
@@ -50,8 +50,8 @@ func (a *app) databasesList() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return table(a, databases, []string{"NAME", "ENGINE", "STORAGE", "ID"}, func(d api.Database) []string {
-				return []string{d.Name, d.Engine, gigabytes(d.StorageGB), d.ID}
+			return table(a, databases, []string{"NAME", "STATUS", "ENGINE", "STORAGE", "ID"}, func(d api.Database) []string {
+				return []string{d.Name, d.Status, d.Engine, gigabytes(d.StorageGB), d.ID}
 			})
 		},
 	}
@@ -79,11 +79,18 @@ func (a *app) databasesGet() *cobra.Command {
 			if a.json {
 				return output.JSON(a.out, d)
 			}
-			if err := output.Fields(a.out,
-				[2]string{"Name", d.Name}, [2]string{"ID", d.ID}, [2]string{"Engine", d.Engine},
-				[2]string{"Storage", gigabytes(d.StorageGB)},
+			fields := [][2]string{{"Name", d.Name}, {"ID", d.ID}}
+			if d.Status != "" {
+				fields = append(fields, [2]string{"Status", d.Status})
+			}
+			if d.StatusReason != "" {
+				fields = append(fields, [2]string{"Status detail", d.StatusReason})
+			}
+			fields = append(fields,
+				[2]string{"Engine", d.Engine}, [2]string{"Storage", gigabytes(d.StorageGB)},
 				[2]string{"Private domain", d.InternalDomain}, [2]string{"Port", strconv.Itoa(d.Port)},
-			); err != nil {
+			)
+			if err := output.Fields(a.out, fields...); err != nil {
 				return err
 			}
 			a.printEnv("Credentials", d.Env)
@@ -199,4 +206,24 @@ func (a *app) databasesDelete() *cobra.Command {
 	}
 	yesFlag(cmd, &yes)
 	return cmd
+}
+
+func (a *app) databasesLogs() *cobra.Command {
+	return &cobra.Command{
+		Use:   "logs <database>",
+		Short: "Follow a database's logs",
+		Long: logsHelp + `
+
+While the database isn't running, this shows why, and switches to its logs once
+it starts.`,
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeDatabases,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, database, err := a.findDatabase(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			return a.logsEnded(cmd.Context(), client.DatabaseLogs(cmd.Context(), database.ProjectID, database.ID, a.printLog))
+		},
+	}
 }
