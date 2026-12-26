@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -203,7 +204,8 @@ func (a *app) whoami(ctx context.Context) error {
 	if id.APIURL, err = a.resolvedAPIURL(); err != nil {
 		return err
 	}
-	if claims, ok := auth.ParseClaims(token); ok {
+	claims, ok := auth.ParseClaims(token)
+	if ok {
 		id.UserID, id.Email = claims.Subject, claims.Email
 	}
 	if envToken() != "" {
@@ -211,10 +213,15 @@ func (a *app) whoami(ctx context.Context) error {
 	} else if stored, ok := tokens.(auth.StoredTokens); ok {
 		if creds, err := stored.Store.Load(); err == nil {
 			user, err := auth.Userinfo(ctx, creds.ClerkURL, token)
-			if err != nil {
+			if err == nil {
+				id.UserID = cmp.Or(user.ID, id.UserID)
+				id.Email = cmp.Or(user.Email, id.Email)
+				id.Name = user.Name
+			}
+			if errors.Is(err, auth.ErrProfileRefused) || claims.LacksProfile() {
+				a.message("Warning: this login isn't allowed to read all of your profile. Run `tysoncloud login` again to show your email and name.")
+			} else if err != nil {
 				a.message("Warning: couldn't get your profile from Clerk: %v", err)
-			} else {
-				id.UserID, id.Email, id.Name = user.ID, user.Email, user.Name
 			}
 		}
 	}
