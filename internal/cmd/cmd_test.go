@@ -446,6 +446,45 @@ func TestLoginLogout(t *testing.T) {
 	}
 }
 
+func TestWhoamiProfile(t *testing.T) {
+	h := newHarness(t)
+	clerk := h.withClerk()
+	const again = "run `tysoncloud login` again"
+	for name, tc := range map[string]struct {
+		status      int
+		scope       string
+		profile     map[string]string
+		email, says string
+	}{
+		"complete":     {scope: "openid profile email offline_access", email: "a@example.com"},
+		"unlisted":     {email: "a@example.com"},
+		"no scopes":    {status: 403, says: again},
+		"some scopes":  {scope: "openid offline_access", profile: map[string]string{"sub": "user_1"}, says: again},
+		"login ended":  {status: 401, says: again},
+		"clerk broken": {status: 500, says: "HTTP 500"},
+		"no email":     {scope: "openid profile email", profile: map[string]string{"sub": "user_1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clerk.UserinfoStatus, clerk.Scope, clerk.Profile = 0, tc.scope, nil
+			if _, stderr := h.ok("login"); !strings.Contains(stderr, "Logged in as a@example.com.") {
+				t.Errorf("login said %s", stderr)
+			}
+			clerk.UserinfoStatus, clerk.Profile = tc.status, tc.profile
+			stdout, stderr := h.ok("whoami", "--json")
+			var id identity
+			if err := json.Unmarshal([]byte(stdout), &id); err != nil || id.UserID != "user_1" || id.Email != tc.email {
+				t.Errorf("whoami = %s (%v)", stdout, err)
+			}
+			if tc.says == "" && stderr != "" || !strings.Contains(strings.ToLower(stderr), strings.ToLower(tc.says)) {
+				t.Errorf("whoami said %q, want %q", stderr, tc.says)
+			}
+			if tc.status == 500 && strings.Contains(stderr, "tysoncloud login") {
+				t.Errorf("a Clerk outage must not ask for a new login: %q", stderr)
+			}
+		})
+	}
+}
+
 func TestLoginTokenNotAccepted(t *testing.T) {
 	h := newHarness(t)
 	h.withClerk()
