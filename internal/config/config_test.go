@@ -33,6 +33,7 @@ func TestParseProjectIssues(t *testing.T) {
 		"volume size":       {service + "[services.volume]\nmount_path = \"/d\"\n", 1, "storage_gb"},
 		"no engine":         {"[[databases]]\nname = \"db\"\n", 1, "missing an engine"},
 		"bad engine":        {"[[databases]]\nname = \"db\"\nengine = \"mysql\"\n", 1, "mysql"},
+		"public not a bool": {service + "public = \"no\"\n", 5, "public"},
 		"negative storage":  {"[[databases]]\nname = \"db\"\nengine = \"postgres\"\nstorage_gb = -1\n", 1, "storage_gb"},
 		"duplicate db name": {"[[databases]]\nname = \"d\"\nengine = \"postgres\"\n[[databases]]\nname = \"d\"\nengine = \"postgres\"\n", 4, "more than once"},
 	}

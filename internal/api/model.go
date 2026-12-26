@@ -8,7 +8,9 @@ type Project struct {
 }
 
 // Service is a container deployed from an image. Env is only filled in by
-// GetService, never by the list endpoint.
+// GetService, never by the list endpoint. Public is nil on an API that predates
+// private services, where everything is public. A private service keeps its
+// PublicDomain reserved, but nothing answers on it.
 type Service struct {
 	ID            string            `json:"id"`
 	ProjectID     string            `json:"project_id"`
@@ -17,6 +19,7 @@ type Service struct {
 	Port          int               `json:"port"`
 	Status        string            `json:"status"`
 	PublicDomain  string            `json:"public_domain"`
+	Public        *bool             `json:"public,omitempty"`
 	PrivateDomain string            `json:"private_domain"`
 	Env           map[string]string `json:"env,omitempty"`
 	CreatedAt     time.Time         `json:"created_at,omitzero"`
@@ -28,17 +31,19 @@ type ServiceCreate struct {
 	Port   int     `json:"port"`
 	Domain *string `json:"domain"`
 	Env    string  `json:"env"`
+	Public *bool   `json:"public,omitempty"`
 }
 
 // ServiceUpdate replaces the whole service: an empty Env deletes every
-// variable and a null Domain resets it to the generated one. No field may be
-// omitted.
+// variable and a null Domain resets it to the generated one. Only Public may
+// be omitted, which keeps it as it is.
 type ServiceUpdate struct {
 	Name   string  `json:"name"`
 	Image  string  `json:"image"`
 	Port   int     `json:"port"`
 	Domain *string `json:"domain"`
 	Env    string  `json:"env"`
+	Public *bool   `json:"public,omitempty"`
 }
 
 type GithubService struct {
@@ -52,6 +57,7 @@ type GithubService struct {
 	Port          int               `json:"port"`
 	Status        string            `json:"status"`
 	PublicDomain  string            `json:"public_domain"`
+	Public        *bool             `json:"public,omitempty"`
 	PrivateDomain string            `json:"private_domain"`
 	Env           map[string]string `json:"env,omitempty"`
 	CreatedAt     time.Time         `json:"created_at,omitzero"`
@@ -66,6 +72,7 @@ type GithubServiceCreate struct {
 	RootDir string  `json:"root_dir"`
 	Branch  string  `json:"branch"`
 	Env     string  `json:"env"`
+	Public  *bool   `json:"public,omitempty"`
 }
 
 // GithubServiceUpdate replaces env like ServiceUpdate, but a null Domain keeps
@@ -76,6 +83,7 @@ type GithubServiceUpdate struct {
 	Domain *string `json:"domain"`
 	Env    string  `json:"env"`
 	Branch *string `json:"branch,omitempty"`
+	Public *bool   `json:"public,omitempty"`
 }
 
 type GithubConnection struct {
@@ -133,4 +141,9 @@ type Volume struct {
 type VolumeCreate struct {
 	MountPath string `json:"mount_path"`
 	StorageGB int    `json:"storage_gb"`
+}
+
+// Features lists what the API supports beyond the first version.
+type Features struct {
+	PrivateServices bool `json:"private_services"`
 }

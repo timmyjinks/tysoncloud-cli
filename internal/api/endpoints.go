@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strconv"
 )
 
@@ -20,6 +22,17 @@ func one[T any](ctx context.Context, c *Client, method, path string, in any) (T,
 	var item T
 	err := c.do(ctx, method, path, in, &item)
 	return item, err
+}
+
+// Features asks what the API supports. One that predates the endpoint answers
+// 404 or 405, which means none of it.
+func (c *Client) Features(ctx context.Context) (Features, error) {
+	features, err := one[Features](ctx, c, "GET", "/features", nil)
+	var apiErr *Error
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusMethodNotAllowed) {
+		return Features{}, nil
+	}
+	return features, err
 }
 
 func (c *Client) Projects(ctx context.Context) ([]Project, error) {

@@ -20,6 +20,7 @@ type Service struct {
 	Name   string  `toml:"name"`
 	Image  string  `toml:"image"`
 	Port   int     `toml:"port"`
+	Public *bool   `toml:"public"` // nil means public
 	Volume *Volume `toml:"volume"`
 }
 
@@ -40,6 +41,7 @@ const Example = `[[services]]
 name = "web"
 image = "myorg/web:latest"
 port = 3000
+# public = false   # no public domain, only reachable inside the project
 
   [services.volume]
   mount_path = "/data"

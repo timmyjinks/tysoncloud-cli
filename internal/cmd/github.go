@@ -140,7 +140,7 @@ func (a *app) githubList() *cobra.Command {
 				return err
 			}
 			return table(a, services, []string{"NAME", "STATUS", "REPOSITORY", "BRANCH", "PORT", "DOMAIN", "ID"}, func(s api.GithubService) []string {
-				return []string{s.Name, s.Status, s.Repo, s.Branch, strconv.Itoa(s.Port), s.PublicDomain, s.ID}
+				return []string{s.Name, s.Status, s.Repo, s.Branch, strconv.Itoa(s.Port), domainCell(s.PublicDomain, s.Public), s.ID}
 			})
 		},
 	}
@@ -170,7 +170,8 @@ func (a *app) githubGet() *cobra.Command {
 				[2]string{"Name", s.Name}, [2]string{"ID", s.ID}, [2]string{"Status", s.Status},
 				[2]string{"Repository", s.Repo}, [2]string{"Branch", s.Branch}, [2]string{"Root directory", s.RootDir},
 				[2]string{"Port", strconv.Itoa(s.Port)},
-				[2]string{"Public domain", s.PublicDomain}, [2]string{"Private domain", s.PrivateDomain},
+				[2]string{"Visibility", visibility(s.Public)},
+				[2]string{"Public domain", domainField(s.PublicDomain, s.ID, s.Public)}, [2]string{"Private domain", s.PrivateDomain},
 			); err != nil {
 				return err
 			}
@@ -188,6 +189,7 @@ func (a *app) githubCreate() *cobra.Command {
 		repoID                int64
 		port                  int
 		domain                domainFlags
+		visible               visibilityFlags
 		env                   envFlags
 	)
 	cmd := &cobra.Command{
@@ -199,6 +201,7 @@ func (a *app) githubCreate() *cobra.Command {
 			if err := errors.Join(requireName(args[0]), requirePort(port)); err != nil {
 				return err
 			}
+			wanted := visible.wanted(cmd)
 			label, err := domain.label(cmd, "")
 			if err != nil {
 				return err
@@ -231,12 +234,22 @@ func (a *app) githubCreate() *cobra.Command {
 				branch = "main"
 			}
 
+			if isPrivate(wanted) {
+				if err := requirePrivateServices(ctx, client); err != nil {
+					return err
+				}
+			}
 			service, err := client.CreateGithubService(ctx, project.ID, api.GithubServiceCreate{
 				Name: args[0], Repo: repo, RepoID: repoID, Port: port,
-				Domain: domainPayload(label), RootDir: rootDir, Branch: branch, Env: envText,
+				Domain: domainPayload(label), RootDir: rootDir, Branch: branch, Env: envText, Public: wanted,
 			})
 			if err != nil {
 				return err
+			}
+			if isPrivate(wanted) {
+				if err := confirmPrivate(service.Name, service.Public); err != nil {
+					return err
+				}
 			}
 			a.message("Created GitHub service %q from %s (%s).", args[0], repo, branch)
 			a.buildStarted(project.ID, service.ID)
@@ -252,6 +265,7 @@ func (a *app) githubCreate() *cobra.Command {
 	_ = cmd.MarkFlagRequired("repo")
 	_ = cmd.MarkFlagRequired("port")
 	domain.register(cmd, false)
+	visible.register(cmd, false)
 	env.register(cmd, false)
 	return cmd
 }
@@ -291,6 +305,7 @@ func (a *app) githubEdit() *cobra.Command {
 		name, branch string
 		port         int
 		domain       domainFlags
+		visible      visibilityFlags
 		env          envFlags
 	)
 	cmd := &cobra.Command{
@@ -304,7 +319,8 @@ can't be changed.`,
 		ValidArgsFunction: a.completeGithubServices,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			changed := cmd.Flags().Changed
-			if !changed("name") && !changed("branch") && !changed("port") && !domain.used(cmd) && !env.used() {
+			wanted := visible.wanted(cmd)
+			if !changed("name") && !changed("branch") && !changed("port") && !domain.used(cmd) && wanted == nil && !env.used() {
 				return errNothingToChange
 			}
 
@@ -326,7 +342,11 @@ can't be changed.`,
 				a.message("Warning: the API has no environment variables for this service. If its first build failed, they were never saved; set them again with --env.")
 			}
 
-			update := api.GithubServiceUpdate{Name: current.Name, Port: current.Port}
+			if err := checkDomain(cmd, current.Name, current.Public, wanted); err != nil {
+				return err
+			}
+
+			update := api.GithubServiceUpdate{Name: current.Name, Port: current.Port, Public: wanted}
 			if changed("name") {
 				if err := requireName(name); err != nil {
 					return err
@@ -364,8 +384,19 @@ can't be changed.`,
 				return err
 			}
 
-			if _, err := client.UpdateGithubService(ctx, found.ProjectID, found.ID, update); err != nil {
+			if isPrivate(wanted) {
+				if err := requirePrivateServices(ctx, client); err != nil {
+					return err
+				}
+			}
+			saved, err := client.UpdateGithubService(ctx, found.ProjectID, found.ID, update)
+			if err != nil {
 				return err
+			}
+			if isPrivate(wanted) {
+				if err := confirmPrivate(saved.Name, saved.Public); err != nil {
+					return err
+				}
 			}
 			a.message("Updated GitHub service %q.", update.Name)
 			if update.Branch != nil {
@@ -378,6 +409,7 @@ can't be changed.`,
 	cmd.Flags().StringVar(&branch, "branch", "", "branch to deploy; changing it rebuilds")
 	cmd.Flags().IntVar(&port, "port", 0, "port the app listens on")
 	domain.register(cmd, true)
+	visible.register(cmd, true)
 	env.register(cmd, true)
 	return cmd
 }

@@ -59,6 +59,30 @@ tysoncloud services logs web
   and one pair of quotes around a value is removed. Values can't contain line
   breaks.
 
+## Private services
+
+Services get a public domain unless you say otherwise. Turn it off for things like
+Redis or a worker:
+
+```sh
+tysoncloud services create cache --image redis:8 --port 6379 --private
+tysoncloud services edit web --private          # turn the domain off
+tysoncloud services edit web --public           # and back on
+```
+
+A private service still works inside the project through its private domain, and
+from your computer with `proxy`, `ssh` and `logs`. Its domain, custom or generated,
+stays reserved and comes back with `--public`. `--private` can't be combined with
+`--domain`, and `--no-domain` is something else: it goes back to the generated domain.
+
+`list` shows `(private)` instead of the domain, and `--json` has `"public": false`
+(`public_domain` is then the reserved one). If the API is too old for private
+services, `--private` and `public = false` fail without changing anything, and
+`--json` has no `public`.
+
+The same flags work under `github services`. Open pull request previews of a service
+become private with it; after `--public`, they follow on the pull request's next deploy.
+
 ## Connecting to a database
 
 Databases aren't on the internet. `databases proxy` opens a port on your computer
@@ -102,6 +126,7 @@ Both also work under `github services`.
 name = "web"
 image = "myorg/web:latest"
 port = 3000
+# public = false   # no public domain, only reachable inside the project
 
   [services.volume]
   mount_path = "/data"

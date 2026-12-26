@@ -52,7 +52,7 @@ func (a *app) servicesList() *cobra.Command {
 				return err
 			}
 			return table(a, services, []string{"NAME", "STATUS", "IMAGE", "PORT", "DOMAIN", "ID"}, func(s api.Service) []string {
-				return []string{s.Name, s.Status, s.Image, strconv.Itoa(s.Port), s.PublicDomain, s.ID}
+				return []string{s.Name, s.Status, s.Image, strconv.Itoa(s.Port), domainCell(s.PublicDomain, s.Public), s.ID}
 			})
 		},
 	}
@@ -81,7 +81,8 @@ func (a *app) servicesGet() *cobra.Command {
 			if err := output.Fields(a.out,
 				[2]string{"Name", s.Name}, [2]string{"ID", s.ID}, [2]string{"Status", s.Status},
 				[2]string{"Image", s.Image}, [2]string{"Port", strconv.Itoa(s.Port)},
-				[2]string{"Public domain", s.PublicDomain}, [2]string{"Private domain", s.PrivateDomain},
+				[2]string{"Visibility", visibility(s.Public)},
+				[2]string{"Public domain", domainField(s.PublicDomain, s.ID, s.Public)}, [2]string{"Private domain", s.PrivateDomain},
 			); err != nil {
 				return err
 			}
@@ -95,20 +96,22 @@ func (a *app) servicesGet() *cobra.Command {
 
 func (a *app) servicesCreate() *cobra.Command {
 	var (
-		image  string
-		port   int
-		domain domainFlags
-		env    envFlags
+		image   string
+		port    int
+		domain  domainFlags
+		visible visibilityFlags
+		env     envFlags
 	)
 	cmd := &cobra.Command{
 		Use:     "create <name>",
 		Short:   "Create a service and print its ID",
-		Example: "  tysoncloud services create web --image nginx:latest --port 80 --env LOG_LEVEL=info",
+		Example: "  tysoncloud services create web --image nginx:latest --port 80 --env LOG_LEVEL=info\n  tysoncloud services create cache --image redis:8 --port 6379 --private",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := errors.Join(requireName(args[0]), requirePort(port)); err != nil {
 				return err
 			}
+			wanted := visible.wanted(cmd)
 			if image == "" {
 				return errors.New("--image can't be empty")
 			}
@@ -130,12 +133,23 @@ func (a *app) servicesCreate() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if isPrivate(wanted) {
+				if err := requirePrivateServices(ctx, client); err != nil {
+					return err
+				}
+			}
 			return create(a, "service", args[0],
 				func() ([]api.Service, error) { return client.Services(ctx, project.ID) }, serviceKey,
 				func() error {
 					return client.CreateService(ctx, project.ID, api.ServiceCreate{
-						Name: args[0], Image: image, Port: port, Domain: domainPayload(label), Env: envText,
+						Name: args[0], Image: image, Port: port, Domain: domainPayload(label), Env: envText, Public: wanted,
 					})
+				},
+				func(s api.Service) error {
+					if !isPrivate(wanted) {
+						return nil
+					}
+					return confirmPrivate(s.Name, s.Public)
 				})
 		},
 	}
@@ -144,6 +158,7 @@ func (a *app) servicesCreate() *cobra.Command {
 	_ = cmd.MarkFlagRequired("image")
 	_ = cmd.MarkFlagRequired("port")
 	domain.register(cmd, false)
+	visible.register(cmd, false)
 	env.register(cmd, false)
 	return cmd
 }
@@ -153,6 +168,7 @@ func (a *app) servicesEdit() *cobra.Command {
 		name, image string
 		port        int
 		domain      domainFlags
+		visible     visibilityFlags
 		env         envFlags
 	)
 	cmd := &cobra.Command{
@@ -162,7 +178,8 @@ func (a *app) servicesEdit() *cobra.Command {
 		ValidArgsFunction: a.completeServices,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			changed := cmd.Flags().Changed
-			if !changed("name") && !changed("image") && !changed("port") && !domain.used(cmd) && !env.used() {
+			wanted := visible.wanted(cmd)
+			if !changed("name") && !changed("image") && !changed("port") && !domain.used(cmd) && wanted == nil && !env.used() {
 				return errNothingToChange
 			}
 
@@ -178,7 +195,11 @@ func (a *app) servicesEdit() *cobra.Command {
 				return err
 			}
 
-			update := api.ServiceUpdate{Name: current.Name, Image: current.Image, Port: current.Port}
+			if err := checkDomain(cmd, current.Name, current.Public, wanted); err != nil {
+				return err
+			}
+
+			update := api.ServiceUpdate{Name: current.Name, Image: current.Image, Port: current.Port, Public: wanted}
 			if changed("name") {
 				update.Name = name
 			}
@@ -212,8 +233,22 @@ func (a *app) servicesEdit() *cobra.Command {
 				return err
 			}
 
+			if isPrivate(wanted) {
+				if err := requirePrivateServices(ctx, client); err != nil {
+					return err
+				}
+			}
 			if err := client.UpdateService(ctx, found.ProjectID, found.ID, update); err != nil {
 				return err
+			}
+			if isPrivate(wanted) {
+				saved, err := client.Service(ctx, found.ID)
+				if err != nil {
+					return fmt.Errorf("saved, but couldn't check that service %q is private: %w", update.Name, err)
+				}
+				if err := confirmPrivate(saved.Name, saved.Public); err != nil {
+					return err
+				}
 			}
 			a.message("Updated service %q.", update.Name)
 			return nil
@@ -223,6 +258,7 @@ func (a *app) servicesEdit() *cobra.Command {
 	cmd.Flags().StringVar(&image, "image", "", "Docker image")
 	cmd.Flags().IntVar(&port, "port", 0, "port the container listens on")
 	domain.register(cmd, true)
+	visible.register(cmd, true)
 	env.register(cmd, true)
 	return cmd
 }
