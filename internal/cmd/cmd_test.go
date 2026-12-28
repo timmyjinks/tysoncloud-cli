@@ -260,6 +260,38 @@ func TestDatabases(t *testing.T) {
 	h.ok("databases", "delete", id, "--yes")
 }
 
+func TestDatabaseStatusAndLogs(t *testing.T) {
+	h := newHarness(t)
+	id := strings.TrimSpace(first(h.ok("databases", "create", "main", "--storage", "10")))
+
+	// An older API sends no status.
+	db := h.api.Get("databases", id)
+	delete(db, "status")
+	if out, _ := h.ok("databases", "get", "main"); strings.Contains(out, "Status") {
+		t.Errorf("get invented a status: %s", out)
+	}
+	if out, _ := h.ok("databases", "get", "main", "--json"); strings.Contains(out, "status") {
+		t.Errorf("get --json invented a status: %s", out)
+	}
+
+	db["status"], db["status_reason"] = "pending", "Setting up primary"
+	if out, _ := h.ok("databases", "list"); !strings.Contains(out, "STATUS") || !strings.Contains(out, "pending") {
+		t.Errorf("list: %s", out)
+	}
+	if out, _ := h.ok("databases", "get", "main"); !strings.Contains(out, "pending") || !strings.Contains(out, "Setting up primary") {
+		t.Errorf("get: %s", out)
+	}
+	if out, _ := h.ok("databases", "get", "main", "--json"); !strings.Contains(out, `"status": "pending"`) || !strings.Contains(out, `"status_reason": "Setting up primary"`) {
+		t.Errorf("get --json: %s", out)
+	}
+
+	if out, stderr := h.ok("databases", "logs", "main"); out != "starting\nready\n" || !strings.Contains(stderr, "ended") {
+		t.Errorf("logs: %q, %q", out, stderr)
+	}
+}
+
+func first(stdout, _ string) string { return stdout }
+
 func TestVolumes(t *testing.T) {
 	h := newHarness(t)
 	h.web(nil)

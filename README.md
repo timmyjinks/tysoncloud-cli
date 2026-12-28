@@ -56,7 +56,7 @@ tysoncloud services logs web
 | `services` | `list`, `get`, `create`, `edit`, `delete`, `logs`, `ssh`, `proxy` |
 | `github` | `status`, `repos` |
 | `github services` | `list`, `get`, `create`, `edit`, `delete`, `redeploy`, `logs`, `ssh`, `proxy` |
-| `databases` | `list`, `get`, `create`, `edit`, `delete`, `proxy` |
+| `databases` | `list`, `get`, `create`, `edit`, `delete`, `logs`, `proxy` |
 | `volumes` | `get`, `attach`, `detach` |
 | `config` | `init`, `validate`, `apply` |
 
@@ -96,6 +96,16 @@ services, `--private` and `public = false` fail without changing anything, and
 
 The same flags work under `github services`. Open pull request previews of a service
 become private with it; after `--public`, they follow on the pull request's next deploy.
+
+## Database status
+
+`databases list` and `get` show whether a database is `running`, `pending`,
+`failed` or `unknown`. New ones take a little while to accept connections. If one
+doesn't get there, `databases logs` says why:
+
+```sh
+tysoncloud databases logs primary
+```
 
 ## Connecting to a database
 

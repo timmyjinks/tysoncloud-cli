@@ -139,6 +139,16 @@ func (c *Client) DeleteDatabase(ctx context.Context, project, id string) error {
 	return c.do(ctx, "DELETE", path("projects", project, "databases", id), nil, nil)
 }
 
+func (c *Client) DatabaseLogs(ctx context.Context, project, id string, line func(string) error) error {
+	err := c.streamLogs(ctx, path("projects", project, "databases", id, "logs"), line)
+	// Older APIs don't have the route, and answer it with 405.
+	var apiErr *Error
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusMethodNotAllowed {
+		apiErr.Message = "This server doesn't support database logs yet."
+	}
+	return err
+}
+
 func (c *Client) Volume(ctx context.Context, service string) (Volume, error) {
 	return one[Volume](ctx, c, "GET", path("services", service, "volumes"), nil)
 }
