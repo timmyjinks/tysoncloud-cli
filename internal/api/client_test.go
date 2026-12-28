@@ -98,7 +98,7 @@ func TestErrorBodies(t *testing.T) {
 			w.WriteHeader(502)
 			io.WriteString(w, body)
 		})
-		err := c.ApplyConfig(context.Background(), "p", "")
+		err := c.CreateProject(context.Background(), "p")
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: err = %v", body, err)
 		}

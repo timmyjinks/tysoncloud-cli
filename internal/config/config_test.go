@@ -22,7 +22,18 @@ func TestParseProjectIssues(t *testing.T) {
 		"syntax":            {"[[services]]\nname = \n", 2, ""},
 		"wrong type":        {"[[services]]\nname = \"web\"\nimage = \"a\"\nport = \"80\"\n", 4, ""},
 		"empty":             {"", 0, "no [[services]]"},
-		"unknown env":       {service + "[services.env]\nA = \"b\"\n", 0, "services.env"},
+		"unknown key":       {service + "replicas = 2\n", 0, "replicas"},
+		"env not a string":  {service + "[services.env]\nA = 1\n", 6, ""},
+		"env name":          {service + "[services.env]\n\"A-B\" = \"c\"\n", 1, "A-B"},
+		"env line break":    {service + "env = { A = \"b\\nc\" }\n", 1, "line break"},
+		"open reference":    {service + "env = { A = \"${B\" }\n", 1, "isn't a reference"},
+		"shell default":     {service + "env = { A = \"${B:-c}\" }\n", 1, "isn't a reference"},
+		"database field":    {service + "env = { A = \"${database.db.pass}\" }\n", 1, "a database has"},
+		"service field":     {service + "env = { A = \"${service.web.port}\" }\n", 1, "only has private_domain"},
+		"bad domain":        {service + "domain = \"-x\"\n", 1, "invalid domain"},
+		"empty domain":      {service + "domain = \"\"\n", 1, "invalid domain"},
+		"private domain":    {service + "public = false\ndomain = \"x\"\n", 1, "private"},
+		"shared domain":     {service + "domain = \"x\"\n[[services]]\nname = \"b\"\nimage = \"a\"\nport = 80\ndomain = \"tc-x.tysonjenkins.dev\"\n", 6, "another service"},
 		"unknown table":     {service + "[[workers]]\nname = \"x\"\n", 0, "workers"},
 		"no name":           {"[[services]]\nimage = \"a\"\nport = 80\n", 1, "missing a name"},
 		"no image":          {"\n[[services]]\nname = \"web\"\nport = 80\n", 2, "missing a Docker image"},
@@ -70,5 +81,29 @@ func TestClerkMissing(t *testing.T) {
 	_, _, err := Clerk()
 	if err == nil || !strings.Contains(err.Error(), "login isn't available in this build") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestExpand(t *testing.T) {
+	lookup := func(r Ref) (string, error) { return "<" + r.String() + ">", nil }
+	for value, want := range map[string]string{
+		"plain $HOME $$ $} a$":            "plain $HOME $$ $} a$",
+		"${A}":                            "<${A}>",
+		"x${A}y${B_2}":                    "x<${A}>y<${B_2}>",
+		"$${A}":                           "${A}",
+		"$${${A}}":                        "${<${A}>}",
+		"$$${A}":                          "$${A}",
+		"${file:dir/a.txt}":               "<${file:dir/a.txt}>",
+		"${database.my.db.uri}":           "<${database.my.db.uri}>",
+		"${service.api.private_domain}:1": "<${service.api.private_domain}>:1",
+	} {
+		if got, err := Expand(value, lookup); err != nil || got != want {
+			t.Errorf("Expand(%q) = %q, %v; want %q", value, got, err, want)
+		}
+	}
+	for _, value := range []string{"${", "${}", "${a b}", "${file:}", "${database.uri}", "${secret-value}"} {
+		if _, err := Expand(value, lookup); err == nil || strings.Contains(err.Error(), "secret-value") {
+			t.Errorf("Expand(%q) = %v; want an error that doesn't repeat the value", value, err)
+		}
 	}
 }
