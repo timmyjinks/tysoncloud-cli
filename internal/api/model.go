@@ -149,4 +149,5 @@ type VolumeCreate struct {
 // Features lists what the API supports beyond the first version.
 type Features struct {
 	PrivateServices bool `json:"private_services"`
+	PreviousLogs    bool `json:"previous_logs"`
 }

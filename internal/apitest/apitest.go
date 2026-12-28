@@ -36,6 +36,8 @@ type Server struct {
 	CredentialsAfter int
 	// NoVisibility makes it an older API that ignores "public" and never returns it.
 	NoVisibility bool
+	// NoPreviousLogs makes it an older API that ignores "previous".
+	NoPreviousLogs bool
 
 	mu       sync.Mutex
 	accept   func(token string) bool
@@ -226,7 +228,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusMethodNotAllowed) // what its router answers
 			return
 		}
-		reply(w, 200, Object{"private_services": true})
+		reply(w, 200, Object{"private_services": true, "previous_logs": !s.NoPreviousLogs})
 	case parts[0] == "github":
 		s.github(w, parts)
 	case parts[0] == "projects" && len(parts) <= 2:
@@ -420,7 +422,11 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request, parts []string) {
 		return
 	}
 	defer ws.Close()
-	for _, line := range []string{"starting", "ready"} {
+	lines := []string{"starting", "ready"}
+	if r.URL.Query().Get("previous") == "true" && !s.NoPreviousLogs {
+		lines = []string{"panic: boom"}
+	}
+	for _, line := range lines {
 		_ = ws.WriteJSON(map[string]string{"message": line})
 	}
 }

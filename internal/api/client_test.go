@@ -127,7 +127,7 @@ func TestLogs(t *testing.T) {
 		ws.WriteJSON(map[string]string{"message": "two"})
 	})
 	var lines []string
-	err := c.ServiceLogs(context.Background(), "p", "s", func(l string) error { lines = append(lines, l); return nil })
+	err := c.ServiceLogs(context.Background(), "p", "s", false, func(l string) error { lines = append(lines, l); return nil })
 	if err != nil || strings.Join(lines, "|") != "one||two" || tokens.refreshes != 1 {
 		t.Errorf("lines %q, err %v, %d refreshes", lines, err, tokens.refreshes)
 	}
@@ -146,7 +146,7 @@ func TestLogsStopOnCancel(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := c.ServiceLogs(ctx, "p", "s", func(string) error { cancel(); return nil }); err != nil {
+	if err := c.ServiceLogs(ctx, "p", "s", false, func(string) error { cancel(); return nil }); err != nil {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -156,7 +156,7 @@ func TestLogsNotFound(t *testing.T) {
 		w.WriteHeader(404)
 		io.WriteString(w, `{"error":"We couldn't find that service."}`)
 	})
-	if err := c.ServiceLogs(context.Background(), "p", "s", nil); !IsNotFound(err) || err.Error() != "We couldn't find that service." {
+	if err := c.ServiceLogs(context.Background(), "p", "s", false, nil); !IsNotFound(err) || err.Error() != "We couldn't find that service." {
 		t.Errorf("err = %v", err)
 	}
 }
