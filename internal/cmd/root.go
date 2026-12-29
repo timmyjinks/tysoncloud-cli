@@ -16,6 +16,7 @@ import (
 	"github.com/timmyjinks/tysoncloud-cli/internal/auth"
 	"github.com/timmyjinks/tysoncloud-cli/internal/config"
 	"github.com/timmyjinks/tysoncloud-cli/internal/output"
+	"github.com/timmyjinks/tysoncloud-cli/internal/update"
 )
 
 // app carries the streams and global flags shared by every command.
@@ -25,6 +26,7 @@ type app struct {
 	err         io.Writer // messages
 	interactive bool
 	openBrowser func(string) error
+	updater     update.Updater
 
 	apiURL  string
 	project string
@@ -39,6 +41,7 @@ func Main(ctx context.Context, args []string) int {
 		err:         os.Stderr,
 		interactive: term.IsTerminal(int(os.Stdin.Fd())),
 		openBrowser: openBrowser,
+		updater:     update.New(),
 	}
 	return a.run(ctx, args)
 }
@@ -83,6 +86,7 @@ func (a *app) rootCmd() *cobra.Command {
 		a.loginCmd(), a.logoutCmd(), a.whoamiCmd(),
 		a.projectsCmd(), a.servicesCmd(), a.githubCmd(),
 		a.databasesCmd(), a.volumesCmd(), a.configCmd(),
+		a.updateCmd(),
 	)
 	root.Version = config.Version
 	root.SilenceUsage = true
