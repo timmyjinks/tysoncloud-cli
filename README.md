@@ -36,6 +36,21 @@ tokens, have the redirect URI `http://127.0.0.1/callback`, and allow the scopes
 `openid profile email offline_access`. `login --device` also needs the device
 authorization grant turned on.
 
+## Updating
+
+```sh
+tysoncloud update            # install the latest release
+tysoncloud update --check    # only show whether there is one
+```
+
+This replaces the binary you run it with, after checking the download against the
+release's `checksums.txt`. If that is in a directory you can't write to, such as
+`/usr/local/bin`, use `sudo tysoncloud update`. Builds that aren't a release, such as
+your own, are only replaced with `--force`.
+
+On Windows, the previous version stays next to it as `tysoncloud.exe.old` until the
+next update.
+
 ## Quick start
 
 ```sh
@@ -60,6 +75,7 @@ tysoncloud services logs web --previous   # what it printed before it last stopp
 | `databases` | `list`, `get`, `create`, `edit`, `delete`, `logs`, `proxy` |
 | `volumes` | `get`, `attach`, `detach` |
 | `config` | `init`, `validate`, `apply` |
+| Updating | `update [--check] [--force]` |
 
 - The project comes from `--project`, then `TYSONCLOUD_PROJECT`, then
   `projects use`.
