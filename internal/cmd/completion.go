@@ -31,6 +31,24 @@ func (a *app) completeProjectFlag(cmd *cobra.Command, _ []string, toComplete str
 	})
 }
 
+func (a *app) completeEnvironments(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	if len(args) > 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	return a.completeEnvironmentFlag(cmd, args, toComplete)
+}
+
+// completeEnvironmentFlag ignores args, like completeProjectFlag.
+func (a *app) completeEnvironmentFlag(cmd *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	return suggest(cmd, toComplete, environmentKey, func(ctx context.Context) ([]api.Environment, error) {
+		client, project, err := a.inProject(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return client.Environments(ctx, project.ID)
+	})
+}
+
 func (a *app) completeServices(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 	return completeInProject(a, cmd, args, toComplete, serviceKey, (*api.Client).Services)
 }
@@ -43,19 +61,20 @@ func (a *app) completeDatabases(cmd *cobra.Command, args []string, toComplete st
 	return completeInProject(a, cmd, args, toComplete, databaseKey, (*api.Client).Databases)
 }
 
-// completeInProject completes a command's only argument from the selected project.
+// completeInProject completes a command's only argument from the selected project
+// and environment.
 func completeInProject[T any](a *app, cmd *cobra.Command, args []string, toComplete string, k key[T],
-	list func(*api.Client, context.Context, string) ([]T, error),
+	list func(c *api.Client, ctx context.Context, project, environment string) ([]T, error),
 ) ([]cobra.Completion, cobra.ShellCompDirective) {
 	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	return suggest(cmd, toComplete, k, func(ctx context.Context) ([]T, error) {
-		client, project, err := a.inProject(ctx)
+		client, project, err := a.inEnvironment(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return list(client, ctx, project.ID)
+		return list(client, ctx, project.ID, a.env.ID)
 	})
 }
 

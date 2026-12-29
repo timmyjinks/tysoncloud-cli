@@ -20,6 +20,7 @@ func (a *app) githubCmd() *cobra.Command {
 	services := group("services", "Manage services built from GitHub repositories",
 		a.githubList(), a.githubGet(), a.githubCreate(), a.githubEdit(), a.githubDelete(), a.githubRedeploy(), a.githubLogs(), a.githubProxy(), a.githubSSH())
 	services.Aliases = []string{"service"}
+	a.environmentFlag(services)
 	return group("github", "Deploy from GitHub repositories", a.githubStatus(), a.githubRepos(), services)
 }
 
@@ -112,17 +113,17 @@ func (a *app) githubRepos() *cobra.Command {
 }
 
 func (a *app) findGithubService(ctx context.Context, ref string) (*api.Client, api.GithubService, error) {
-	client, project, err := a.inProject(ctx)
+	client, project, err := a.inEnvironment(ctx)
 	if err != nil {
 		return nil, api.GithubService{}, err
 	}
-	services, err := client.GithubServices(ctx, project.ID)
+	services, err := client.GithubServices(ctx, project.ID, a.env.ID)
 	if err != nil {
 		return nil, api.GithubService{}, err
 	}
 	service, err := resolve("GitHub service", ref, services, githubKey)
 	service.ProjectID = project.ID
-	return client, service, err
+	return client, service, a.notFoundHere(err)
 }
 
 func (a *app) githubList() *cobra.Command {
@@ -131,11 +132,11 @@ func (a *app) githubList() *cobra.Command {
 		Short: "List GitHub services",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, project, err := a.inProject(cmd.Context())
+			client, project, err := a.inEnvironment(cmd.Context())
 			if err != nil {
 				return err
 			}
-			services, err := client.GithubServices(cmd.Context(), project.ID)
+			services, err := client.GithubServices(cmd.Context(), project.ID, a.env.ID)
 			if err != nil {
 				return err
 			}
@@ -168,7 +169,7 @@ func (a *app) githubGet() *cobra.Command {
 			}
 			if err := output.Fields(a.out,
 				[2]string{"Name", s.Name}, [2]string{"ID", s.ID}, [2]string{"Status", s.Status},
-				[2]string{"Repository", s.Repo}, [2]string{"Branch", s.Branch}, [2]string{"Root directory", s.RootDir},
+				[2]string{"Repository", s.Repo}, [2]string{"Branch", s.Branch}, [2]string{"Commit", s.CommitSHA}, [2]string{"Root directory", s.RootDir},
 				[2]string{"Port", strconv.Itoa(s.Port)},
 				[2]string{"Visibility", visibility(s.Public)},
 				[2]string{"Public domain", domainField(s.PublicDomain, s.ID, s.Public)}, [2]string{"Private domain", s.PrivateDomain},
@@ -216,7 +217,7 @@ func (a *app) githubCreate() *cobra.Command {
 			}
 
 			ctx := cmd.Context()
-			client, project, err := a.inProject(ctx)
+			client, project, err := a.inEnvironment(ctx)
 			if err != nil {
 				return err
 			}
@@ -242,6 +243,7 @@ func (a *app) githubCreate() *cobra.Command {
 			service, err := client.CreateGithubService(ctx, project.ID, api.GithubServiceCreate{
 				Name: args[0], Repo: repo, RepoID: repoID, Port: port,
 				Domain: domainPayload(label), RootDir: rootDir, Branch: branch, Env: envText, Public: wanted,
+				EnvironmentID: a.env.ID,
 			})
 			if err != nil {
 				return err
@@ -288,7 +290,11 @@ func findRepo(ctx context.Context, client *api.Client, name string) (api.GithubR
 
 // buildStarted explains that the work carries on in the background.
 func (a *app) buildStarted(projectID, serviceID string) {
-	a.message("Building in the background. Follow it with:\n  tysoncloud github services logs %s --project %s", serviceID, projectID)
+	command := fmt.Sprintf("tysoncloud github services logs %s --project %s", serviceID, projectID)
+	if a.env.ID != "" {
+		command += " --environment " + a.env.ID
+	}
+	a.message("Building in the background. Follow it with:\n  %s", command)
 }
 
 // building reports whether a build is waiting or running.
@@ -464,7 +470,7 @@ func (a *app) githubDelete() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.confirm(yes, fmt.Sprintf("Delete GitHub service %q (%s)?", service.Name, service.ID)); err != nil {
+			if err := a.confirm(yes, fmt.Sprintf("Delete GitHub service %q (%s)%s?", service.Name, service.ID, a.where())); err != nil {
 				return err
 			}
 			if err := client.DeleteGithubService(cmd.Context(), service.ProjectID, service.ID); err != nil {

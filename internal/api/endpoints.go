@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 )
 
@@ -43,16 +44,18 @@ func (c *Client) CreateProject(ctx context.Context, name string) error {
 	return c.do(ctx, "POST", "/projects", map[string]string{"name": name}, nil)
 }
 
-func (c *Client) RenameProject(ctx context.Context, id, name string) error {
-	return c.do(ctx, "PUT", path("projects", id), map[string]string{"name": name}, nil)
+func (c *Client) UpdateProject(ctx context.Context, id string, in ProjectUpdate) error {
+	return c.do(ctx, "PUT", path("projects", id), in, nil)
 }
 
 func (c *Client) DeleteProject(ctx context.Context, id string) error {
 	return c.do(ctx, "DELETE", path("projects", id), nil, nil)
 }
 
-func (c *Client) Services(ctx context.Context, project string) ([]Service, error) {
-	return list[Service](ctx, c, path("projects", project, "services"))
+// Services lists an environment's services; an empty environment is production.
+// So do GithubServices and Databases.
+func (c *Client) Services(ctx context.Context, project, environment string) ([]Service, error) {
+	return list[Service](ctx, c, inEnvironment(path("projects", project, "services"), environment))
 }
 
 func (c *Client) Service(ctx context.Context, id string) (Service, error) {
@@ -78,8 +81,8 @@ func (c *Client) ServiceLogs(ctx context.Context, project, id string, previous b
 	return c.streamLogs(ctx, logsPath(path("projects", project, "services", id, "logs"), previous), line)
 }
 
-func (c *Client) GithubServices(ctx context.Context, project string) ([]GithubService, error) {
-	return list[GithubService](ctx, c, path("projects", project, "github_services"))
+func (c *Client) GithubServices(ctx context.Context, project, environment string) ([]GithubService, error) {
+	return list[GithubService](ctx, c, inEnvironment(path("projects", project, "github_services"), environment))
 }
 
 func (c *Client) GithubService(ctx context.Context, id string) (GithubService, error) {
@@ -121,8 +124,8 @@ func (c *Client) GithubRepos(ctx context.Context, installation int64) (GithubRep
 	return one[GithubRepos](ctx, c, "GET", path("github", "installations", strconv.FormatInt(installation, 10), "repositories"), nil)
 }
 
-func (c *Client) Databases(ctx context.Context, project string) ([]Database, error) {
-	return list[Database](ctx, c, path("projects", project, "databases"))
+func (c *Client) Databases(ctx context.Context, project, environment string) ([]Database, error) {
+	return list[Database](ctx, c, inEnvironment(path("projects", project, "databases"), environment))
 }
 
 func (c *Client) Database(ctx context.Context, id string) (Database, error) {
@@ -165,6 +168,13 @@ func (c *Client) AttachVolume(ctx context.Context, project, service string, in V
 
 func (c *Client) DetachVolume(ctx context.Context, project, service string) error {
 	return c.do(ctx, "DELETE", path("projects", project, "services", service, "volumes"), nil, nil)
+}
+
+func inEnvironment(p, environment string) string {
+	if environment == "" {
+		return p
+	}
+	return p + "?environment=" + url.QueryEscape(environment)
 }
 
 func logsPath(p string, previous bool) string {
