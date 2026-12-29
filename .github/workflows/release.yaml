@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**", ".github/**"]
+    paths-ignore: ["**.md", "docs/**", ".github/**", install.sh]
 
 permissions:
   contents: read
