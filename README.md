@@ -8,19 +8,25 @@ what the dashboard does, as you, through the public API.
 
 ## Install
 
-Download a binary from the
-[latest release](https://github.com/timmyjinks/tysoncloud-cli/releases/latest).
-On Linux (amd64):
+On Linux and macOS:
 
 ```sh
-curl -fLo tysoncloud https://github.com/timmyjinks/tysoncloud-cli/releases/latest/download/tysoncloud-linux-amd64
-chmod +x tysoncloud
-sudo mv tysoncloud /usr/local/bin/
+curl -fsSL https://raw.githubusercontent.com/timmyjinks/tysoncloud-cli/main/install.sh | sh
 ```
 
-There are also `linux-arm64`, `darwin-amd64`, `darwin-arm64`, `windows-amd64.exe`
-and `windows-arm64.exe` builds, and a `checksums.txt`. Each push to `main` that
-changes code makes a new release.
+[The script](install.sh) downloads the latest release, checks it against the
+release's `checksums.txt` and puts it in `/usr/local/bin`, with `sudo` if that needs
+it. Run it again to update. To install somewhere else, or a specific version:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/timmyjinks/tysoncloud-cli/main/install.sh |
+  TYSONCLOUD_INSTALL_DIR="$HOME/.local/bin" TYSONCLOUD_VERSION=v0.8.0 sh
+```
+
+On Windows, or to do it by hand, download a binary from the
+[latest release](https://github.com/timmyjinks/tysoncloud-cli/releases/latest).
+There are `linux`, `darwin` and `windows` builds, each for `amd64` and `arm64`. Each
+push to `main` that changes code makes a new release.
 
 To build it yourself, you need Go 1.26 or newer:
 

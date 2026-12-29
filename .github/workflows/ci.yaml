@@ -17,6 +17,8 @@ jobs:
           go-version-file: go.mod
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
+      - name: Check the install script
+        run: shellcheck install.sh
       - run: go vet ./...
       - run: go test -race -count=1 ./...
       - run: go build -o bin/tysoncloud ./cmd/tysoncloud
