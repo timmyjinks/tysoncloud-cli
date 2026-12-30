@@ -29,7 +29,7 @@ type TokenSource interface {
 }
 
 // ErrRejected means the API refused a freshly obtained token.
-var ErrRejected = errors.New("the API rejected your login; run `tysoncloud login`")
+var ErrRejected = errors.New("the API rejected your login; run `tysoncloud auth login`")
 
 type Client struct {
 	baseURL string

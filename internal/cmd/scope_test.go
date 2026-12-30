@@ -1,0 +1,363 @@
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/timmyjinks/tysoncloud-cli/internal/apitest"
+	"github.com/timmyjinks/tysoncloud-cli/internal/config"
+)
+
+// scopeHarness has three projects: demo with staging and the preview pr-12,
+// shop with staging, and bare with only production.
+func scopeHarness(t *testing.T) (h *harness, shop string) {
+	h = newHarness(t)
+	staging, preview := h.environments()
+	h.web(nil)
+	h.add("github_services", apitest.Object{"name": "site", "status": "running"})
+	h.add("databases", apitest.Object{"name": "main", "engine": "postgres"})
+	h.web(apitest.Object{"name": "web-staging", "environment_id": staging})
+	h.web(apitest.Object{"name": "web-pr", "environment_id": preview})
+
+	shop = h.api.Add("projects", apitest.Object{"name": "shop"})
+	shopStaging := h.api.Add("environments", apitest.Object{"name": "staging", "project_id": shop})
+	h.api.Add("services", apitest.Object{"name": "api", "project_id": shop})
+	h.api.Add("services", apitest.Object{"name": "api-staging", "project_id": shop, "environment_id": shopStaging})
+	h.api.Add("databases", apitest.Object{"name": "orders", "project_id": shop})
+
+	bare := h.api.Add("projects", apitest.Object{"name": "bare"})
+	h.api.Add("services", apitest.Object{"name": "lone", "project_id": bare})
+	return h, shop
+}
+
+// lists checks the first columns of a table, including its header.
+func (h *harness) lists(want []string, args ...string) {
+	h.t.Helper()
+	out, _ := h.ok(args...)
+	var got []string
+	columns := len(strings.Fields(want[0]))
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		fields := strings.Fields(line)
+		got = append(got, strings.Join(fields[:min(columns, len(fields))], " "))
+	}
+	if !reflect.DeepEqual(got, want) {
+		h.t.Errorf("%v listed %q, want %q\n%s", args, got, want, out)
+	}
+}
+
+func TestScope(t *testing.T) {
+	h, _ := scopeHarness(t)
+
+	h.lists([]string{"NAME", "web"}, "get", "services")
+	h.lists([]string{"NAME", "web-staging"}, "get", "services", "--environment", "staging")
+	h.lists([]string{"PROJECT NAME", "demo web", "shop api", "bare lone"}, "get", "services", "-A")
+	h.lists([]string{"ENVIRONMENT NAME", "production web", "staging web-staging", "pr-12 web-pr"}, "get", "services", "-E")
+	everything := []string{"PROJECT ENVIRONMENT NAME", "demo production web", "demo staging web-staging", "demo pr-12 web-pr",
+		"shop production api", "shop staging api-staging", "bare production lone"}
+	h.lists(everything, "get", "services", "-A", "-E")
+	h.lists(everything, "get", "service", "--all-projects", "--all-environments")
+
+	h.lists([]string{"PROJECT NAME", "demo site"}, "get", "github", "services", "-A")
+	h.lists([]string{"PROJECT ENVIRONMENT NAME", "demo production main", "shop production orders"}, "get", "db", "-A", "-E")
+
+	h.lists([]string{"NAME TYPE", "web service", "site GitHub", "main database"}, "get", "all")
+	h.lists([]string{"PROJECT NAME TYPE", "demo web service", "demo site GitHub", "demo main database",
+		"shop api service", "shop orders database", "bare lone service"}, "get", "all", "-A")
+	h.lists([]string{"ENVIRONMENT NAME", "production web", "production site", "production main",
+		"staging web-staging", "pr-12 web-pr"}, "get", "all", "-E")
+	h.lists([]string{"PROJECT ENVIRONMENT NAME", "demo production web", "demo production site", "demo production main",
+		"demo staging web-staging", "demo pr-12 web-pr", "shop production api", "shop production orders",
+		"shop staging api-staging", "bare production lone"}, "get", "all", "-A", "-E")
+
+	h.lists([]string{"PROJECT NAME KIND", "demo production production", "demo staging custom", "demo pr-12 preview",
+		"shop production production", "shop staging custom", "bare production production"}, "get", "environments", "-A")
+}
+
+func TestScopeEnvironment(t *testing.T) {
+	h, _ := scopeHarness(t)
+	staging := []string{"PROJECT NAME", "demo web-staging", "shop api-staging"} // bare has none
+	h.lists(staging, "get", "services", "-A", "--environment", "staging")
+
+	t.Setenv(config.EnvEnvironment, "staging")
+	h.lists(staging, "get", "services", "-A")
+	h.lists([]string{"ENVIRONMENT NAME", "production web", "staging web-staging", "pr-12 web-pr"}, "get", "services", "-E")
+
+	t.Setenv(config.EnvEnvironment, "nope")
+	h.fails(`no environment named "nope" in any project`, "get", "services", "-A")
+	h.fails(`no environment named "nope" in any project`, "get", "all", "-A")
+}
+
+func TestScopeIgnoresSelectedProject(t *testing.T) {
+	h, _ := scopeHarness(t)
+	want := []string{"PROJECT NAME", "demo web", "shop api", "bare lone"}
+	t.Setenv(config.EnvProject, "shop")
+	h.lists(want, "get", "services", "-A")
+
+	t.Setenv(config.EnvProject, "")
+	h.lists(want, "get", "services", "-A") // none selected at all
+	h.ok("use", "project", "shop")
+	h.lists(want, "get", "services", "-A")
+}
+
+// items decodes a JSON array and takes out where each item is.
+func items(t *testing.T, data []byte) (all []map[string]any, places []string) {
+	t.Helper()
+	if err := json.Unmarshal(data, &all); err != nil || all == nil {
+		t.Fatalf("not an array: %v: %s", err, data)
+	}
+	for _, item := range all {
+		places = append(places, fmt.Sprint(item["project"], "/", item["environment"], "/", item["name"]))
+		delete(item, "project")
+		delete(item, "environment")
+	}
+	return all, places
+}
+
+func TestScopeJSON(t *testing.T) {
+	h, _ := scopeHarness(t)
+	out, _ := h.ok("get", "services", "--json")
+	if strings.Contains(out, `"project"`) || strings.Contains(out, `"environment"`) {
+		t.Errorf("unscoped output changed: %s", out)
+	}
+	plain, _ := items(t, []byte(out))
+
+	out, _ = h.ok("get", "services", "--json", "-A")
+	wide, places := items(t, []byte(out))
+	if want := []string{"demo/production/web", "shop/production/api", "bare/production/lone"}; !reflect.DeepEqual(places, want) {
+		t.Errorf("-A: %v, want %v", places, want)
+	}
+	if !reflect.DeepEqual(wide[0], plain[0]) {
+		t.Errorf("-A changed the item: %v, want %v", wide[0], plain[0])
+	}
+
+	out, _ = h.ok("get", "services", "--json", "-E")
+	_, places = items(t, []byte(out))
+	if want := []string{"demo/production/web", "demo/staging/web-staging", "demo/pr-12/web-pr"}; !reflect.DeepEqual(places, want) {
+		t.Errorf("-E: %v, want %v", places, want)
+	}
+
+	out, _ = h.ok("get", "environments", "--json", "-A")
+	var environments []struct{ Project, Name string }
+	if err := json.Unmarshal([]byte(out), &environments); err != nil || len(environments) != 6 || environments[0].Project != "demo" || strings.Contains(out, `"environment":`) {
+		t.Errorf("environments -A: %v: %s", err, out)
+	}
+
+	for _, args := range [][]string{{"get", "all", "--json"}, {"get", "all", "--json", "-A"}} {
+		out, _ := h.ok(args...)
+		var all map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(out), &all); err != nil || len(all) != 3 {
+			t.Fatalf("%v: %v: %s", args, err, out)
+		}
+		for _, kind := range []string{"services", "github_services", "databases"} {
+			_, places := items(t, all[kind])
+			if scoped := len(args) > 3; strings.HasPrefix(places[0], "demo/production/") != scoped {
+				t.Errorf("%v %s: %v", args, kind, places)
+			}
+		}
+	}
+}
+
+func TestScopeEmpty(t *testing.T) {
+	h := newHarness(t)
+	for _, args := range [][]string{{"get", "services"}, {"get", "services", "-A"}, {"get", "databases", "-E"}, {"get", "github", "services", "-A", "-E"}} {
+		if out, _ := h.ok(append(args, "--json")...); strings.TrimSpace(out) != "[]" {
+			t.Errorf("%v = %q", args, out)
+		}
+	}
+	for _, args := range [][]string{{"get", "all"}, {"get", "all", "-A"}} {
+		out, _ := h.ok(append(args, "--json")...)
+		if strings.Count(out, "[]") != 3 {
+			t.Errorf("%v = %s", args, out)
+		}
+	}
+}
+
+func TestScopeFlagErrors(t *testing.T) {
+	h, _ := scopeHarness(t)
+	before := len(h.api.Requests())
+	for _, object := range [][]string{{"services"}, {"github", "services"}, {"databases"}} {
+		get := append([]string{"get"}, object...)
+		with := func(args ...string) []string { return append(append([]string{}, get...), args...) }
+		h.fails("a name can't be used with -A or -E", with("web", "-A")...)
+		h.fails("a name can't be used with -A or -E", with("web", "-E")...)
+		h.fails("-A and --project", with("-A", "--project", "demo")...)
+		h.fails("-A and --project", with("-A", "-p", "demo")...)
+		h.fails("-E and --environment", with("-E", "--environment", "staging")...)
+		h.fails("--show-secrets needs a name", with("--show-secrets")...)
+		h.fails("--show-secrets needs a name", with("--show-secrets", "-A")...)
+	}
+	h.fails("-A and --project", "get", "all", "-A", "-p", "demo")
+	h.fails("-E and --environment", "get", "all", "-E", "--environment", "staging")
+	h.fails("unknown command", "get", "all", "web")
+	h.fails("a name can't be used", "get", "environment", "staging", "-A")
+	h.fails("-A and --project", "get", "environments", "-A", "-p", "demo")
+	h.fails("unknown shorthand flag", "get", "environments", "-E")
+	h.fails("unknown shorthand flag", "get", "projects", "-A")
+	if sent := h.api.Requests()[before:]; len(sent) != 0 {
+		t.Errorf("sent %v", sent)
+	}
+}
+
+func TestScopeWithoutEnvironments(t *testing.T) {
+	h, _ := scopeHarness(t)
+	h.api.NoEnvironments = true
+	for _, args := range [][]string{{"get", "services"}, {"get", "services", "-A"}, {"get", "all", "-A"}} {
+		h.ok(args...)
+	}
+	for _, r := range h.api.Requests() {
+		if strings.Contains(r.Path, "environments") {
+			t.Errorf("asked for %s", r.Path)
+		}
+	}
+	h.fails("doesn't support environments", "get", "services", "-E")
+	h.fails("doesn't support environments", "get", "services", "-A", "--environment", "staging")
+}
+
+func TestScopeProjectFails(t *testing.T) {
+	h, shop := scopeHarness(t)
+	h.api.OnRead = func(path string) string {
+		if strings.HasPrefix(path, "/projects/"+shop+"/") {
+			return "Something broke."
+		}
+		return ""
+	}
+	for _, args := range [][]string{{"get", "services", "-A"}, {"get", "all", "-A"}, {"get", "environments", "-A"}, {"get", "services", "-A", "-E"}} {
+		stdout, stderr, code := h.run(args...)
+		if code != 1 || stdout != "" || !strings.Contains(stderr, `project "shop": Something broke.`) {
+			t.Errorf("%v: code %d, stdout %q, stderr %q", args, code, stdout, stderr)
+		}
+	}
+}
+
+func TestScopeInterrupted(t *testing.T) {
+	h, _ := scopeHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	release := make(chan struct{})
+	defer close(release)
+	h.api.OnRead = func(path string) string {
+		if strings.HasSuffix(path, "/services") {
+			cancel()
+			<-release
+		}
+		return ""
+	}
+	var out, errOut bytes.Buffer
+	a := &app{in: strings.NewReader(""), out: &out, err: &errOut}
+	if code := a.run(ctx, []string{"get", "services", "-A"}); code != 130 || errOut.String() != "Interrupted.\n" {
+		t.Errorf("code %d, stderr %q", code, errOut.String())
+	}
+}
+
+// Projects are read a few at a time, and listed in the API's order however long
+// each takes.
+func TestScopeOrderAndLimit(t *testing.T) {
+	h := newHarness(t)
+	h.web(apitest.Object{"name": "s0"})
+	want := []string{"PROJECT NAME", "demo s0"}
+	for i := 1; i < 10; i++ {
+		name := fmt.Sprintf("p%d", i)
+		project := h.api.Add("projects", apitest.Object{"name": name})
+		h.api.Add("services", apitest.Object{"name": fmt.Sprintf("s%d", i), "project_id": project})
+		want = append(want, fmt.Sprintf("%s s%d", name, i))
+	}
+
+	var mu sync.Mutex
+	running, most := 0, 0
+	h.api.OnRead = func(path string) string {
+		if !strings.HasSuffix(path, "/services") {
+			return ""
+		}
+		mu.Lock()
+		running++
+		most = max(most, running)
+		mu.Unlock()
+		delay := 20 * time.Millisecond
+		if strings.HasPrefix(path, "/projects/"+h.project) {
+			delay = 100 * time.Millisecond // the first one answers last
+		}
+		time.Sleep(delay)
+		mu.Lock()
+		running--
+		mu.Unlock()
+		return ""
+	}
+	h.lists(want, "get", "services", "-A")
+	if most < 2 || most > fetches {
+		t.Errorf("%d reads at once, want 2 to %d", most, fetches)
+	}
+}
+
+func TestScopeCompletion(t *testing.T) {
+	h, _ := scopeHarness(t)
+	h.completes(noFiles, []string{"web"}, "get", "services", "")
+	for _, object := range [][]string{{"services"}, {"github", "services"}, {"databases"}} {
+		for _, flag := range []string{"-A", "-E"} {
+			h.completes(noFiles, nil, append(append([]string{"get"}, object...), flag, "")...)
+		}
+	}
+	h.completes(noFiles, nil, "get", "environments", "-A", "")
+}
+
+func TestOtherSpellings(t *testing.T) {
+	h := newHarness(t)
+	h.web(nil)
+	h.add("databases", apitest.Object{"name": "main"})
+	for _, args := range [][]string{
+		{"get", "service"}, {"get", "services", "web"}, {"get", "db", "main"}, {"get", "database"}, {"get", "project"},
+		{"get", "environment"}, {"edit", "services", "web", "--port", "81"}, {"logs", "db", "main"},
+		{"attach", "volumes", "web", "--mount-path", "/data", "--storage", "1"}, {"get", "volumes", "web"},
+		{"delete", "databases", "main", "--yes"},
+	} {
+		h.ok(args...)
+	}
+}
+
+func TestOldWording(t *testing.T) {
+	h := newHarness(t)
+	for _, args := range [][]string{
+		{"login"}, {"logout"}, {"whoami"}, {"projects", "list"}, {"projects", "use", "demo"}, {"services", "list"},
+		{"service", "get", "web"}, {"github", "services", "list"}, {"databases", "proxy", "main"}, {"db", "list"},
+		{"volumes", "get", "web"}, {"environments", "promote", "staging"},
+	} {
+		h.fails("unknown command", args...)
+	}
+	if sent := h.api.Requests(); len(sent) != 0 {
+		t.Errorf("sent %v", sent)
+	}
+}
+
+func TestCompleteCommands(t *testing.T) {
+	h := newHarness(t)
+	offered := func(args ...string) string {
+		out, _ := h.ok(append([]string{"__complete"}, args...)...)
+		var names []string
+		for _, line := range strings.Split(out, "\n") {
+			if name, _, described := strings.Cut(line, "\t"); described {
+				names = append(names, name)
+			}
+		}
+		return " " + strings.Join(names, " ") + " "
+	}
+	root := offered("")
+	for _, action := range []string{"get", "create", "edit", "delete", "logs", "proxy", "ssh", "redeploy", "promote", "attach", "detach", "use", "auth", "config", "update"} {
+		if !strings.Contains(root, " "+action+" ") {
+			t.Errorf("%s isn't offered: %s", action, root)
+		}
+	}
+	for _, old := range []string{"services", "projects", "databases", "login", "whoami"} {
+		if strings.Contains(root, " "+old+" ") {
+			t.Errorf("%s is still offered: %s", old, root)
+		}
+	}
+	if got := offered("get", ""); got != " all databases environments github projects services volume " {
+		t.Errorf("get offers%s", got)
+	}
+}

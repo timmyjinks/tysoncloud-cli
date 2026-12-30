@@ -32,22 +32,22 @@ func TestCompleteProjects(t *testing.T) {
 	h := newHarness(t)
 	h.api.Add("projects", apitest.Object{"name": "shop"})
 	for _, sub := range []string{"use", "get", "delete"} {
-		h.completes(noFiles, []string{"demo", "shop"}, "projects", sub, "")
-		h.completes(noFiles, []string{"shop"}, "projects", sub, "s")
+		h.completes(noFiles, []string{"demo", "shop"}, sub, "project", "")
+		h.completes(noFiles, []string{"shop"}, sub, "project", "s")
 	}
 	// cobra offers required flags too.
-	h.completes(noFiles, []string{"--name", "--previews-from", "demo", "shop"}, "projects", "edit", "")
-	h.completes(noFiles, nil, "projects", "use", "demo", "")
-	h.completes(noFiles, nil, "projects", "list", "")
-	h.completes(noFiles, []string{"shop"}, "services", "list", "--project", "s")
-	h.completes(noFiles, []string{"shop"}, "services", "get", "web", "-p", "s")
+	h.completes(noFiles, []string{"--name", "--previews-from", "demo", "shop"}, "edit", "project", "")
+	h.completes(noFiles, nil, "use", "project", "demo", "")
+	h.completes(noFiles, nil, "get", "projects", "demo", "")
+	h.completes(noFiles, []string{"shop"}, "get", "services", "--project", "s")
+	h.completes(noFiles, []string{"shop"}, "get", "service", "web", "-p", "s")
 }
 
 func TestCompleteDuplicateNamesAsIDs(t *testing.T) {
 	h := newHarness(t)
 	a := h.api.Add("projects", apitest.Object{"name": "twin"})
 	b := h.api.Add("projects", apitest.Object{"name": "twin"})
-	h.completes(noFiles, []string{"demo", a, b}, "projects", "use", "")
+	h.completes(noFiles, []string{"demo", a, b}, "use", "project", "")
 }
 
 func TestCompleteInProject(t *testing.T) {
@@ -59,31 +59,31 @@ func TestCompleteInProject(t *testing.T) {
 	h.api.Add("services", apitest.Object{"name": "api", "project_id": other})
 
 	for group, c := range map[string]struct{ name, subs string }{
-		"services":        {"web", "get edit delete logs"},
-		"volumes":         {"web", "get detach"},
-		"github services": {"site", "get edit redeploy delete logs"},
-		"databases":       {"primary", "get edit delete"},
+		"service":        {"web", "get edit delete logs"},
+		"volume":         {"web", "get detach"},
+		"github service": {"site", "get edit redeploy delete logs"},
+		"database":       {"primary", "get edit delete"},
 	} {
 		for _, sub := range strings.Fields(c.subs) {
-			command := append(strings.Fields(group), sub)
+			command := append([]string{sub}, strings.Fields(group)...)
 			h.completes(noFiles, []string{c.name}, append(command, "")...)
 			h.completes(noFiles, nil, append(command, c.name, "")...)
 		}
 	}
-	h.completes(noFiles, []string{"api"}, "services", "get", "-p", "other", "")
+	h.completes(noFiles, []string{"api"}, "get", "service", "-p", "other", "")
 }
 
 func TestCompleteFiles(t *testing.T) {
 	h := newHarness(t)
 	h.completes(files, nil, "config", "apply", "--file", "")
-	h.completes(files, nil, "services", "create", "web", "--env-file", "")
-	h.completes(files, nil, "github", "services", "create", "web", "--root-dir", "")
+	h.completes(files, nil, "create", "service", "web", "--env-file", "")
+	h.completes(files, nil, "create", "github", "service", "web", "--root-dir", "")
 }
 
 func TestCompleteIsQuietOnErrors(t *testing.T) {
 	h := newHarness(t)
 	t.Setenv(config.EnvToken, "") // logged out
-	h.completes(noFiles, nil, "projects", "use", "")
+	h.completes(noFiles, nil, "use", "project", "")
 	t.Setenv(config.EnvToken, "bad")
-	h.completes(noFiles, nil, "projects", "use", "")
+	h.completes(noFiles, nil, "use", "project", "")
 }

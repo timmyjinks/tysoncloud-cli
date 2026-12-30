@@ -219,7 +219,7 @@ func (a *app) whoami(ctx context.Context) error {
 				id.Name = user.Name
 			}
 			if errors.Is(err, auth.ErrProfileRefused) || claims.LacksProfile() {
-				a.message("Warning: this login isn't allowed to read all of your profile. Run `tysoncloud login` again to show your email and name.")
+				a.message("Warning: this login isn't allowed to read all of your profile. Run `tysoncloud auth login` again to show your email and name.")
 			} else if err != nil {
 				a.message("Warning: couldn't get your profile from Clerk: %v", err)
 			}

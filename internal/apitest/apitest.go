@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,9 @@ type Server struct {
 	// Fail, when it returns a message, fails that write with a 500 before it
 	// changes anything.
 	Fail func(Request) string
+	// OnRead runs before a GET is answered, without the lock, so it can block.
+	// When it returns a message, the read fails with a 500.
+	OnRead func(path string) string
 	// CredentialsAfter is how many times a database is fetched before its
 	// credentials exist.
 	CredentialsAfter int
@@ -151,6 +155,13 @@ func (s *Server) find(kind, id string) Object {
 	return nil
 }
 
+// Requests returns every request so far.
+func (s *Server) Requests() []Request {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.requests)
+}
+
 // Writes returns every non-GET request so far.
 func (s *Server) Writes() []Request {
 	s.mu.Lock()
@@ -231,6 +242,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.accepts(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {
 		w.WriteHeader(http.StatusForbidden) // empty, like Clerk's middleware
 		return
+	}
+
+	if s.OnRead != nil && r.Method == "GET" {
+		if message := s.OnRead(r.URL.Path); message != "" {
+			fail(w, 500, message)
+			return
+		}
 	}
 
 	s.mu.Lock()

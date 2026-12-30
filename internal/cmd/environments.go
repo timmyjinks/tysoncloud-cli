@@ -16,21 +16,7 @@ import (
 	"github.com/timmyjinks/tysoncloud-cli/internal/output"
 )
 
-func (a *app) environmentsCmd() *cobra.Command {
-	c := group("environments", "Manage environments and pull request previews",
-		a.environmentsList(), a.environmentsGet(), a.environmentsCreate(), a.environmentsEdit(), a.environmentsDelete(), a.environmentsPromote())
-	c.Long = `Manage a project's environments: separate copies of its services and databases.
-
-Every project has production. Each open pull request on a GitHub service's
-repository gets a preview, named after its number, such as pr-12. Others are
-yours to create, copy and promote to production.
-
-Other commands work on production unless you pass --environment.`
-	c.Aliases = []string{"environment"}
-	return c
-}
-
-// environmentFlag adds --environment to c and its subcommands.
+// environmentFlag adds --environment to c.
 func (a *app) environmentFlag(c *cobra.Command) {
 	c.PersistentFlags().StringVar(&a.environment, "environment", "", "environment name or ID, such as staging or pr-12 (default $"+config.EnvEnvironment+" or production)")
 	_ = c.RegisterFlagCompletionFunc("environment", a.completeEnvironmentFlag)
@@ -44,14 +30,18 @@ func (a *app) inEnvironment(ctx context.Context) (*api.Client, api.Project, erro
 	if err != nil {
 		return client, project, err
 	}
-	ref := a.environment
-	if ref == "" {
-		ref = os.Getenv(config.EnvEnvironment)
-	}
-	if ref != "" {
+	if ref := a.environmentRef(); ref != "" {
 		a.env, err = findEnvironment(ctx, client, project.ID, ref)
 	}
 	return client, project, err
+}
+
+// environmentRef is the environment asked for, if any.
+func (a *app) environmentRef() string {
+	if a.environment != "" {
+		return a.environment
+	}
+	return os.Getenv(config.EnvEnvironment)
 }
 
 func findEnvironment(ctx context.Context, client *api.Client, project, ref string) (api.Environment, error) {
@@ -87,103 +77,149 @@ func environmentKind(e api.Environment) string {
 	return "custom"
 }
 
-func (a *app) environmentsList() *cobra.Command {
-	return &cobra.Command{
-		Use:   "list",
-		Short: "List environments and pull request previews",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, project, err := a.inProject(cmd.Context())
-			if err != nil {
+func (a *app) getEnvironments() *cobra.Command {
+	var s scope
+	cmd := &cobra.Command{
+		Use:   "environments [name]",
+		Short: "List environments and pull request previews, or show what's in one",
+		Long: `List a project's environments, or show one with its services, their domains and
+its databases.
+
+An environment is a separate copy of a project's services and databases. Every
+project has production. Each open pull request on a GitHub service's repository
+gets a preview, named after its number, such as pr-12. Others are yours to
+create, copy and promote to production.
+
+Other commands work on production unless you pass --environment.`,
+		Example: "  tysoncloud get environments\n  tysoncloud get environment pr-12",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := s.check(cmd, args); err != nil {
 				return err
 			}
-			environments, err := client.Environments(cmd.Context(), project.ID)
-			if err != nil {
-				return err
+			if len(args) == 1 {
+				return a.showEnvironment(cmd.Context(), args[0])
 			}
-			return table(a, environments, []string{"NAME", "KIND", "RESOURCES", "ID"}, func(e api.Environment) []string {
-				return []string{e.Name, environmentKind(e), strconv.Itoa(e.Resources), e.ID}
-			})
+			return a.listEnvironments(cmd.Context(), s)
 		},
 	}
+	cmd.ValidArgsFunction = s.unlessWidened(a.completeEnvironments)
+	s.projectsFlag(cmd)
+	return cmd
 }
 
-func (a *app) environmentsGet() *cobra.Command {
-	return &cobra.Command{
-		Use:               "get <environment>",
-		Short:             "Show an environment with its services, their domains and its databases",
-		Example:           "  tysoncloud environments get pr-12",
-		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: a.completeEnvironments,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			client, project, err := a.inProject(ctx)
-			if err != nil {
-				return err
-			}
-			environment, err := findEnvironment(ctx, client, project.ID, args[0])
-			if err != nil {
-				return err
-			}
-			services, err := client.Services(ctx, project.ID, environment.ID)
-			if err != nil {
-				return err
-			}
-			github, err := client.GithubServices(ctx, project.ID, environment.ID)
-			if err != nil {
-				return err
-			}
-			databases, err := client.Databases(ctx, project.ID, environment.ID)
-			if err != nil {
-				return err
-			}
-
-			if a.json {
-				return output.JSON(a.out, struct {
-					api.Environment
-					Services       []api.Service       `json:"services"`
-					GithubServices []api.GithubService `json:"github_services"`
-					Databases      []api.Database      `json:"databases"`
-				}{environment, services, github, databases})
-			}
-			fields := [][2]string{{"Name", environment.Name}, {"ID", environment.ID}, {"Kind", environmentKind(environment)}}
-			if environment.IsPreview() {
-				fields = append(fields, [2]string{"Pull request", "#" + strconv.Itoa(*environment.PR)})
-			}
-			if err := output.Fields(a.out, fields...); err != nil {
-				return err
-			}
-			var rows [][]string
-			for _, s := range services {
-				rows = append(rows, []string{s.Name, "service", s.Status, domainCell(s.PublicDomain, s.Public), s.ID})
-			}
-			for _, s := range github {
-				rows = append(rows, []string{s.Name, "GitHub service", s.Status, domainCell(s.PublicDomain, s.Public), s.ID})
-			}
-			for _, d := range databases {
-				rows = append(rows, []string{d.Name, "database", d.Status, "", d.ID})
-			}
-			if len(rows) == 0 {
-				return nil
-			}
-			fmt.Fprintln(a.out)
-			return output.Table(a.out, []string{"NAME", "TYPE", "STATUS", "DOMAIN", "ID"}, rows)
-		},
+func (a *app) listEnvironments(ctx context.Context, s scope) error {
+	client, projects, err := a.scopeProjects(ctx, s)
+	if err != nil {
+		return err
 	}
+	var found [][]api.Environment
+	if s.allProjects {
+		found, err = inEach(ctx, projects, projectName, func(ctx context.Context, p api.Project) ([]api.Environment, error) {
+			return client.Environments(ctx, p.ID)
+		})
+	} else {
+		var environments []api.Environment
+		environments, err = client.Environments(ctx, projects[0].ID)
+		found = [][]api.Environment{environments}
+	}
+	if err != nil {
+		return err
+	}
+
+	var items []scoped[api.Environment]
+	for i, p := range projects {
+		for _, e := range found[i] {
+			// An environment is the item here, so only the project is added.
+			items = append(items, scoped[api.Environment]{item: e, project: p.Name})
+		}
+	}
+	return scopedTable(a, s, items, []string{"NAME", "KIND", "RESOURCES", "ID"}, func(e api.Environment) []string {
+		return []string{e.Name, environmentKind(e), strconv.Itoa(e.Resources), e.ID}
+	})
+}
+
+// contents is what's in an environment.
+type contents struct {
+	Services       []api.Service       `json:"services"`
+	GithubServices []api.GithubService `json:"github_services"`
+	Databases      []api.Database      `json:"databases"`
+}
+
+func readContents(ctx context.Context, client *api.Client, project, environment string) (c contents, err error) {
+	if c.Services, err = client.Services(ctx, project, environment); err != nil {
+		return c, err
+	}
+	if c.GithubServices, err = client.GithubServices(ctx, project, environment); err != nil {
+		return c, err
+	}
+	c.Databases, err = client.Databases(ctx, project, environment)
+	return c, err
+}
+
+var contentHeaders = []string{"NAME", "TYPE", "STATUS", "DOMAIN", "ID"}
+
+func (c contents) rows() [][]string {
+	var rows [][]string
+	for _, s := range c.Services {
+		rows = append(rows, []string{s.Name, "service", s.Status, domainCell(s.PublicDomain, s.Public), s.ID})
+	}
+	for _, s := range c.GithubServices {
+		rows = append(rows, []string{s.Name, "GitHub service", s.Status, domainCell(s.PublicDomain, s.Public), s.ID})
+	}
+	for _, d := range c.Databases {
+		rows = append(rows, []string{d.Name, "database", d.Status, "", d.ID})
+	}
+	return rows
+}
+
+func (a *app) showEnvironment(ctx context.Context, ref string) error {
+	client, project, err := a.inProject(ctx)
+	if err != nil {
+		return err
+	}
+	environment, err := findEnvironment(ctx, client, project.ID, ref)
+	if err != nil {
+		return err
+	}
+	in, err := readContents(ctx, client, project.ID, environment.ID)
+	if err != nil {
+		return err
+	}
+
+	if a.json {
+		return output.JSON(a.out, struct {
+			api.Environment
+			contents
+		}{environment, in})
+	}
+	fields := [][2]string{{"Name", environment.Name}, {"ID", environment.ID}, {"Kind", environmentKind(environment)}}
+	if environment.IsPreview() {
+		fields = append(fields, [2]string{"Pull request", "#" + strconv.Itoa(*environment.PR)})
+	}
+	if err := output.Fields(a.out, fields...); err != nil {
+		return err
+	}
+	rows := in.rows()
+	if len(rows) == 0 {
+		return nil
+	}
+	fmt.Fprintln(a.out)
+	return output.Table(a.out, contentHeaders, rows)
 }
 
 func (a *app) environmentsCreate() *cobra.Command {
 	var copyFrom string
 	var branches []string
 	cmd := &cobra.Command{
-		Use:   "create <name>",
+		Use:   "environment <name>",
 		Short: "Create an environment and print its ID",
 		Long: `Create an environment, empty or as a copy of another one.
 
 A copy gets the same services with new domains, and the same variables, changed
 to point to its own services and databases. Other secrets are copied as they
 are. Databases and volumes start empty: no data is copied.`,
-		Example: "  tysoncloud environments create staging --copy-from production --branch web=develop",
+		Example: "  tysoncloud create environment staging --copy-from production --branch web=develop",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := requireName(args[0]); err != nil {
@@ -214,7 +250,7 @@ are. Databases and volumes start empty: no data is copied.`,
 			}
 			a.message("Created environment %q.", environment.Name)
 			if environment.Resources > 0 {
-				a.message("Copying %s in the background. Check on them with:\n  tysoncloud environments get %s --project %s",
+				a.message("Copying %s in the background. Check on them with:\n  tysoncloud get environment %s --project %s",
 					resources(environment.Resources), environment.Name, project.ID)
 			}
 			return a.created(environment, environment.ID)
@@ -260,7 +296,7 @@ func branchesByID(ctx context.Context, client *api.Client, project string, from 
 func (a *app) environmentsEdit() *cobra.Command {
 	var name string
 	cmd := &cobra.Command{
-		Use:               "edit <environment>",
+		Use:               "environment <name>",
 		Short:             "Rename an environment; its domains stay the same",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeEnvironments,
@@ -291,7 +327,7 @@ func (a *app) environmentsEdit() *cobra.Command {
 func (a *app) environmentsDelete() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:   "delete <environment>",
+		Use:   "environment <name>",
 		Short: "Delete an environment and everything in it",
 		Long: `Delete an environment with its services, databases, volumes and their data.
 
@@ -334,7 +370,7 @@ func (a *app) environmentsPromote() *cobra.Command {
 	var only []string
 	var yes, dryRun bool
 	cmd := &cobra.Command{
-		Use:   "promote <environment>",
+		Use:   "environment <name>",
 		Short: "Deploy what's in an environment to production",
 		Long: `Compare an environment with production, and deploy the differences there.
 
@@ -347,7 +383,7 @@ production. New databases start empty.
 Pull request previews can't be promoted; merge the pull request instead.
 
 With --dry-run --json, prints the plan as JSON.`,
-		Example:           "  tysoncloud environments promote staging --dry-run\n  tysoncloud environments promote staging --only web",
+		Example:           "  tysoncloud promote environment staging --dry-run\n  tysoncloud promote environment staging --only web",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeEnvironments,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -397,7 +433,7 @@ With --dry-run --json, prints the plan as JSON.`,
 					a.message("Warning: %s couldn't be promoted.", key)
 				}
 			}
-			a.message("Deploying to production in the background. Check on it with:\n  tysoncloud environments get production --project %s", project.ID)
+			a.message("Deploying to production in the background. Check on it with:\n  tysoncloud get environment production --project %s", project.ID)
 			if a.json {
 				return output.JSON(a.out, started)
 			}

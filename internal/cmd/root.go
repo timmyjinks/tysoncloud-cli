@@ -86,10 +86,7 @@ func (a *app) issue(line int, message string) {
 
 func (a *app) rootCmd() *cobra.Command {
 	root := group("tysoncloud", "Deploy and manage services on TYSONCLOUD",
-		a.loginCmd(), a.logoutCmd(), a.whoamiCmd(),
-		a.projectsCmd(), a.environmentsCmd(), a.servicesCmd(), a.githubCmd(),
-		a.databasesCmd(), a.volumesCmd(), a.configCmd(),
-		a.updateCmd(),
+		append(a.verbCmds(), a.configCmd(), a.updateCmd())...,
 	)
 	root.Version = config.Version
 	root.SilenceUsage = true
@@ -97,7 +94,7 @@ func (a *app) rootCmd() *cobra.Command {
 
 	flags := root.PersistentFlags()
 	flags.StringVar(&a.apiURL, "api-url", "", "API URL (default $"+config.EnvAPIURL+" or "+config.DefaultAPIURL+")")
-	flags.StringVarP(&a.project, "project", "p", "", "project name or ID (default $"+config.EnvProject+" or the one set by 'projects use')")
+	flags.StringVarP(&a.project, "project", "p", "", "project name or ID (default $"+config.EnvProject+" or the one set by 'use project')")
 	flags.BoolVar(&a.json, "json", false, "print JSON")
 	_ = root.RegisterFlagCompletionFunc("project", a.completeProjectFlag)
 	root.CompletionOptions.SetDefaultShellCompDirective(cobra.ShellCompDirectiveNoFileComp)
@@ -140,7 +137,7 @@ func (a *app) tokens() (api.TokenSource, error) {
 	if token := envToken(); token != "" {
 		return auth.StaticToken{
 			Value:    token,
-			Rejected: fmt.Errorf("the API rejected %s; it may have expired. Set a new one, or unset it to use `tysoncloud login`", config.EnvToken),
+			Rejected: fmt.Errorf("the API rejected %s; it may have expired. Set a new one, or unset it to use `tysoncloud auth login`", config.EnvToken),
 		}, nil
 	}
 	store, err := a.store()
@@ -203,10 +200,10 @@ func (a *app) selectedProject(ctx context.Context, client *api.Client) (api.Proj
 			return api.Project{}, err
 		}
 		if settings.DefaultProject == nil {
-			return api.Project{}, fmt.Errorf("no project selected; pass --project, set %s, or run `tysoncloud projects use <project>`", config.EnvProject)
+			return api.Project{}, fmt.Errorf("no project selected; pass --project, set %s, or run `tysoncloud use project <project>`", config.EnvProject)
 		}
 		ref = settings.DefaultProject.ID
-		hint = fmt.Sprintf("; your default project (%s) may be gone, so pick another with `tysoncloud projects use`", settings.DefaultProject.Name)
+		hint = fmt.Sprintf("; your default project (%s) may be gone, so pick another with `tysoncloud use project`", settings.DefaultProject.Name)
 	}
 	project, err := findProject(ctx, client, ref)
 	if err != nil && hint != "" && errors.As(err, new(*notFoundError)) {

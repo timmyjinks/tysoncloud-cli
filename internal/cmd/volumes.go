@@ -11,17 +11,9 @@ import (
 	"github.com/timmyjinks/tysoncloud-cli/internal/output"
 )
 
-func (a *app) volumesCmd() *cobra.Command {
-	c := group("volumes", "Manage the volume attached to a service",
-		a.volumesGet(), a.volumesAttach(), a.volumesDetach())
-	c.Aliases = []string{"volume"}
-	a.environmentFlag(c)
-	return c
-}
-
 func (a *app) volumesGet() *cobra.Command {
 	return &cobra.Command{
-		Use:               "get <service>",
+		Use:               "volume <service>",
 		Short:             "Show a service's volume",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeServices,
@@ -48,7 +40,7 @@ func (a *app) volumesAttach() *cobra.Command {
 	var mountPath string
 	var storage int
 	cmd := &cobra.Command{
-		Use:               "attach <service>",
+		Use:               "volume <service>",
 		Short:             "Create a volume and attach it to a service",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeServices,
@@ -86,7 +78,7 @@ func (a *app) volumesAttach() *cobra.Command {
 func (a *app) volumesDetach() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:               "detach <service>",
+		Use:               "volume <service>",
 		Short:             "Detach a service's volume and delete its data",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeServices,

@@ -34,12 +34,12 @@ To build it yourself, you need Go 1.26 or newer:
 go build -o bin/tysoncloud ./cmd/tysoncloud
 ```
 
-Users only run `tysoncloud login`; there is nothing to configure. The Clerk URL
+Users only run `tysoncloud auth login`; there is nothing to configure. The Clerk URL
 and OAuth client ID are public and built in, in `internal/config/config.go`.
 
 The Clerk OAuth application must be public, require PKCE, issue JWT access
 tokens, have the redirect URI `http://127.0.0.1/callback`, and allow the scopes
-`openid profile email offline_access`. `login --device` also needs the device
+`openid profile email offline_access`. `auth login --device` also needs the device
 authorization grant turned on.
 
 ## Updating
@@ -60,39 +60,45 @@ next update.
 ## Quick start
 
 ```sh
-tysoncloud login
-tysoncloud projects create demo
-tysoncloud projects use demo
-tysoncloud services create web --image nginx:latest --port 80 --env LOG_LEVEL=info
-tysoncloud services edit web --image nginx:1.29    # everything else stays the same
-tysoncloud services logs web
-tysoncloud services logs web --previous   # what it printed before it last stopped
+tysoncloud auth login
+tysoncloud create project demo
+tysoncloud use project demo
+tysoncloud create service web --image nginx:latest --port 80 --env LOG_LEVEL=info
+tysoncloud edit service web --image nginx:1.29    # everything else stays the same
+tysoncloud logs service web
+tysoncloud logs service web --previous   # what it printed before it last stopped
+tysoncloud get all
 ```
 
 ## Commands
 
-| Group | Commands |
-|---|---|
-| Login | `login [--device] [--no-browser]`, `logout`, `whoami` |
-| `projects` | `list`, `get`, `create`, `edit`, `delete`, `use` |
-| `environments` | `list`, `get`, `create`, `edit`, `delete`, `promote` |
-| `services` | `list`, `get`, `create`, `edit`, `delete`, `logs`, `ssh`, `proxy` |
-| `github` | `status`, `repos` |
-| `github services` | `list`, `get`, `create`, `edit`, `delete`, `redeploy`, `logs`, `ssh`, `proxy` |
-| `databases` | `list`, `get`, `create`, `edit`, `delete`, `logs`, `proxy` |
-| `volumes` | `get`, `attach`, `detach` |
-| `config` | `init`, `validate`, `apply` |
-| Updating | `update [--check] [--force]` |
+Commands are an action, then what to do it to: `tysoncloud <action> <object> [name]`.
 
+| Action | Objects |
+|---|---|
+| `get` | `all`, `projects`, `environments`, `services`, `github services`, `github repos`, `github status`, `databases`, `volume <service>` |
+| `create`, `edit`, `delete` | `project`, `environment`, `service`, `github service`, `database` |
+| `logs`, `proxy` | `service`, `github service`, `database` |
+| `ssh` | `service`, `github service` |
+| `redeploy` | `github service` |
+| `promote` | `environment` |
+| `attach`, `detach` | `volume <service>` |
+| `use` | `project` |
+| `auth` | `login [--device] [--no-browser]`, `logout`, `whoami` |
+| `config` | `init`, `validate`, `apply` |
+| `update` | `[--check] [--force]` |
+
+- Objects can be singular or plural, and `db` means `database`.
+- `get` lists, and with a name shows that one: `get services`, `get service web`.
 - The project comes from `--project`, then `TYSONCLOUD_PROJECT`, then
-  `projects use`.
-- `services`, `github services`, `databases`, `volumes` and `config apply` work on
+  `use project`.
+- Services, GitHub services, databases, volumes and `config apply` work on
   production unless you pass `--environment` or set `TYSONCLOUD_ENVIRONMENT`.
 - Projects, environments, services and databases can be given by name or ID.
 - `logs` shows why a crashed container stopped and its last lines. `--previous`
   gets those after it has recovered, until the next deploy.
 - `--json` prints JSON. Data goes to stdout and messages to stderr, and `create`
-  prints the new ID, so `id=$(tysoncloud services create ...)` works.
+  prints the new ID, so `id=$(tysoncloud create service ...)` works.
 - Deleting, detaching a volume and `config apply` ask first. Scripts need
   `--yes`.
 - `get` hides environment values and database credentials unless you pass
@@ -101,6 +107,46 @@ tysoncloud services logs web --previous   # what it printed before it last stopp
   and one pair of quotes around a value is removed. Values can't contain line
   breaks.
 
+## Every project and environment
+
+`-A` (`--all-projects`) shows every project, and `-E` (`--all-environments`) every
+environment, previews included:
+
+| Command | Shows |
+|---|---|
+| `get services` | The selected project, production |
+| `get services --environment staging` | The selected project, staging |
+| `get services -A` | Every project, production |
+| `get services -E` | The selected project, every environment |
+| `get services -A -E` | Everything |
+| `get all` | Services, GitHub services and databases together |
+
+Both work on `get all`, `services`, `github services` and `databases`, and
+`get environments` takes `-A`. They add `PROJECT` and `ENVIRONMENT` columns, and
+with `--json` each item gets `project` and `environment` names.
+
+`-A` ignores `TYSONCLOUD_PROJECT` and `use project`. With `--environment staging` it
+lists staging in the projects that have it. Neither flag works with a name.
+
+## Coming from the old commands
+
+The object used to come first. The old wording no longer works:
+
+| Before | Now |
+|---|---|
+| `login`, `logout`, `whoami` | `auth login`, `auth logout`, `auth whoami` |
+| `projects list`, `projects get` | `get projects`, `get project <name>` |
+| `services list`, `services get web` | `get services`, `get service web` |
+| `services edit web` | `edit service web` |
+| `github services logs web` | `logs github service web` |
+| `github status`, `github repos` | `get github status`, `get github repos` |
+| `databases proxy primary` | `proxy database primary` |
+| `volumes attach web` | `attach volume web` |
+| `environments promote staging` | `promote environment staging` |
+| `projects use demo` | `use project demo` |
+
+Every other command changes the same way, and `config` and `update` stay as they are.
+
 ## Environments and previews
 
 An environment is a separate copy of a project's services and databases. Every
@@ -108,13 +154,13 @@ project has `production`. Each open pull request on a GitHub service's repositor
 gets a preview, such as `pr-12`, and you can make others:
 
 ```sh
-tysoncloud environments list
-tysoncloud environments get pr-12                       # what's in a preview, and its domains
-tysoncloud services list --environment pr-12            # other commands work there too
-tysoncloud github services logs web --environment pr-12
+tysoncloud get environments
+tysoncloud get environment pr-12                        # what's in a preview, and its domains
+tysoncloud get services --environment pr-12             # other commands work there too
+tysoncloud logs github service web --environment pr-12
 
-tysoncloud environments create staging --copy-from production --branch web=develop
-tysoncloud projects edit demo --previews-from staging   # what previews start as
+tysoncloud create environment staging --copy-from production --branch web=develop
+tysoncloud edit project demo --previews-from staging    # what previews start as
 ```
 
 Copies, previews included, get their own domains. Their variables are copied too,
@@ -125,12 +171,12 @@ In a preview, only variables and the port can be changed, and nothing can be
 added. It follows its pull request: each push deploys it, and closing the pull
 request deletes it.
 
-`promote` deploys an environment's images, commits and ports to production:
+`promote environment` deploys an environment's images, commits and ports to production:
 
 ```sh
-tysoncloud environments promote staging --dry-run      # see what differs
-tysoncloud environments promote staging                # see it, confirm, and do it
-tysoncloud environments promote staging --only web     # just one service
+tysoncloud promote environment staging --dry-run      # see what differs
+tysoncloud promote environment staging                # see it, confirm, and do it
+tysoncloud promote environment staging --only web     # just one service
 ```
 
 Nothing in production is deleted, and what's already there keeps its own
@@ -148,9 +194,9 @@ Services get a public domain unless you say otherwise. Turn it off for things li
 Redis or a worker:
 
 ```sh
-tysoncloud services create cache --image redis:8 --port 6379 --private
-tysoncloud services edit web --private          # turn the domain off
-tysoncloud services edit web --public           # and back on
+tysoncloud create service cache --image redis:8 --port 6379 --private
+tysoncloud edit service web --private           # turn the domain off
+tysoncloud edit service web --public            # and back on
 ```
 
 A private service still works inside the project through its private domain, and
@@ -158,27 +204,27 @@ from your computer with `proxy`, `ssh` and `logs`. Its domain, custom or generat
 stays reserved and comes back with `--public`. `--private` can't be combined with
 `--domain`, and `--no-domain` is something else: it goes back to the generated domain.
 
-`list` shows `(private)` instead of the domain, and `--json` has `"public": false`
+`get services` shows `(private)` instead of the domain, and `--json` has `"public": false`
 (`public_domain` is then the reserved one). If the API is too old for private
 services, `--private` and `public = false` fail without changing anything, and
 `--json` has no `public`.
 
-The same flags work under `github services`. Open pull request previews of a service
+The same flags work for GitHub services. Open pull request previews of a service
 become private with it; after `--public`, they follow on the pull request's next deploy.
 
 ## Database status
 
-`databases list` and `get` show whether a database is `running`, `pending`,
+`get databases` shows whether a database is `running`, `pending`,
 `failed` or `unknown`. New ones take a little while to accept connections. If one
-doesn't get there, `databases logs` says why:
+doesn't get there, `logs database` says why:
 
 ```sh
-tysoncloud databases logs primary
+tysoncloud logs database primary
 ```
 
 ## Database sizes
 
-`databases get` shows how much data a database holds and the size of its
+`get database` shows how much data a database holds and the size of its
 write-ahead log, which also takes up disk. Both can be half a minute old. They
 read `unavailable` while the database is starting or can't be reached, and they
 aren't a share of the storage you asked for, which may not be a hard limit. With
@@ -186,12 +232,12 @@ aren't a share of the storage you asked for, which may not be a hard limit. With
 
 ## Connecting to a database
 
-Databases aren't on the internet. `databases proxy` opens a port on your computer
+Databases aren't on the internet. `proxy database` opens a port on your computer
 that leads to one, for `psql`, a GUI, migrations or an app you're running locally:
 
 ```sh
-tysoncloud databases proxy primary                  # leave this running
-tysoncloud databases get primary --show-secrets     # username and password
+tysoncloud proxy database primary                   # leave this running
+tysoncloud get database primary --show-secrets      # username and password
 psql postgres://app@127.0.0.1:5432/app
 ```
 
@@ -203,9 +249,9 @@ by themselves.
 ## Getting into a service
 
 ```sh
-tysoncloud services ssh web                     # a shell in the running container
-tysoncloud services ssh web -- cat /etc/hosts   # one command, with its exit code
-tysoncloud services proxy web                   # the service's port, on this computer
+tysoncloud ssh service web                      # a shell in the running container
+tysoncloud ssh service web -- cat /etc/hosts    # one command, with its exit code
+tysoncloud proxy service web                    # the service's port, on this computer
 ```
 
 `ssh` opens a shell but isn't the SSH protocol, so `scp`, `rsync` and editors can't
@@ -216,7 +262,7 @@ you make are lost when the container restarts, except on a volume.
 listens on the service's own port, plus 8000 if that's below 1024, so 80 becomes
 8080. `--port` picks another.
 
-Both also work under `github services`.
+Both also work for GitHub services.
 
 ## Config file
 
@@ -265,7 +311,7 @@ values, and asks before doing anything; scripts need `--yes`.
   creates a second one.
 - **A setting you leave out is left alone.** Removing `domain`, `public` or
   `storage_gb` doesn't reset it, and removing a variable doesn't unset it. Use
-  `services edit` for that.
+  `edit service` for that.
 - **Changing a service restarts it.** Unchanged services aren't touched.
 - **Some changes are refused**, before anything happens: shrinking a database,
   changing its engine, or changing a volume's size or mount path (that would mean
@@ -303,7 +349,7 @@ references.
 
 ## Logging in
 
-`tysoncloud login` opens your browser. Over SSH it shows a link, a short code
+`tysoncloud auth login` opens your browser. Over SSH it shows a link, a short code
 and a QR code instead, so you can approve it from any device. Use `--device` to
 get that anywhere.
 
@@ -312,7 +358,7 @@ get that anywhere.
 In the OS keychain: Keychain on macOS, Credential Manager on Windows, Secret
 Service on Linux. If there isn't one, it goes in
 `~/.config/tysoncloud/credentials.json`, readable only by you, with a warning.
-`logout` revokes the login at Clerk and removes it from this machine.
+`auth logout` revokes the login at Clerk and removes it from this machine.
 
 ## Environment variables
 

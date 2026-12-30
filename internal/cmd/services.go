@@ -14,14 +14,6 @@ import (
 
 var errNothingToChange = errors.New("nothing to change; see --help for what can be edited")
 
-func (a *app) servicesCmd() *cobra.Command {
-	c := group("services", "Manage services deployed from Docker images",
-		a.servicesList(), a.servicesGet(), a.servicesCreate(), a.servicesEdit(), a.servicesDelete(), a.servicesLogs(), a.servicesProxy(), a.servicesSSH())
-	c.Aliases = []string{"service"}
-	a.environmentFlag(c)
-	return c
-}
-
 // findService resolves within the selected project, since the API doesn't check
 // that a service belongs to the project in the URL.
 func (a *app) findService(ctx context.Context, ref string) (*api.Client, api.Service, error) {
@@ -38,61 +30,37 @@ func (a *app) findService(ctx context.Context, ref string) (*api.Client, api.Ser
 	return client, service, a.notFoundHere(err)
 }
 
-func (a *app) servicesList() *cobra.Command {
-	return &cobra.Command{
-		Use:   "list",
-		Short: "List services",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, project, err := a.inEnvironment(cmd.Context())
-			if err != nil {
-				return err
-			}
-			services, err := client.Services(cmd.Context(), project.ID, a.env.ID)
-			if err != nil {
-				return err
-			}
-			return table(a, services, []string{"NAME", "STATUS", "IMAGE", "PORT", "DOMAIN", "ID"}, func(s api.Service) []string {
-				return []string{s.Name, s.Status, s.Image, strconv.Itoa(s.Port), domainCell(s.PublicDomain, s.Public), s.ID}
-			})
-		},
-	}
+func (a *app) getServices() *cobra.Command {
+	cmd := &cobra.Command{Use: "services [name]", Short: "List services, or show one"}
+	return getCmd(a, cmd, a.completeServices, (*api.Client).Services,
+		[]string{"NAME", "STATUS", "IMAGE", "PORT", "DOMAIN", "ID"}, func(s api.Service) []string {
+			return []string{s.Name, s.Status, s.Image, strconv.Itoa(s.Port), domainCell(s.PublicDomain, s.Public), s.ID}
+		}, a.showService)
 }
 
-func (a *app) servicesGet() *cobra.Command {
-	var show bool
-	cmd := &cobra.Command{
-		Use:               "get <service>",
-		Short:             "Show a service",
-		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: a.completeServices,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, found, err := a.findService(cmd.Context(), args[0])
-			if err != nil {
-				return err
-			}
-			s, err := client.Service(cmd.Context(), found.ID)
-			if err != nil {
-				return err
-			}
-			s.Env = maskEnv(s.Env, show)
-			if a.json {
-				return output.JSON(a.out, s)
-			}
-			if err := output.Fields(a.out,
-				[2]string{"Name", s.Name}, [2]string{"ID", s.ID}, [2]string{"Status", s.Status},
-				[2]string{"Image", s.Image}, [2]string{"Port", strconv.Itoa(s.Port)},
-				[2]string{"Visibility", visibility(s.Public)},
-				[2]string{"Public domain", domainField(s.PublicDomain, s.ID, s.Public)}, [2]string{"Private domain", s.PrivateDomain},
-			); err != nil {
-				return err
-			}
-			a.printEnv("Environment", s.Env)
-			return nil
-		},
+func (a *app) showService(ctx context.Context, ref string, secrets bool) error {
+	client, found, err := a.findService(ctx, ref)
+	if err != nil {
+		return err
 	}
-	showSecretsFlag(cmd, &show)
-	return cmd
+	s, err := client.Service(ctx, found.ID)
+	if err != nil {
+		return err
+	}
+	s.Env = maskEnv(s.Env, secrets)
+	if a.json {
+		return output.JSON(a.out, s)
+	}
+	if err := output.Fields(a.out,
+		[2]string{"Name", s.Name}, [2]string{"ID", s.ID}, [2]string{"Status", s.Status},
+		[2]string{"Image", s.Image}, [2]string{"Port", strconv.Itoa(s.Port)},
+		[2]string{"Visibility", visibility(s.Public)},
+		[2]string{"Public domain", domainField(s.PublicDomain, s.ID, s.Public)}, [2]string{"Private domain", s.PrivateDomain},
+	); err != nil {
+		return err
+	}
+	a.printEnv("Environment", s.Env)
+	return nil
 }
 
 func (a *app) servicesCreate() *cobra.Command {
@@ -104,9 +72,9 @@ func (a *app) servicesCreate() *cobra.Command {
 		env     envFlags
 	)
 	cmd := &cobra.Command{
-		Use:     "create <name>",
+		Use:     "service <name>",
 		Short:   "Create a service and print its ID",
-		Example: "  tysoncloud services create web --image nginx:latest --port 80 --env LOG_LEVEL=info\n  tysoncloud services create cache --image redis:8 --port 6379 --private",
+		Example: "  tysoncloud create service web --image nginx:latest --port 80 --env LOG_LEVEL=info\n  tysoncloud create service cache --image redis:8 --port 6379 --private",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := errors.Join(requireName(args[0]), requirePort(port)); err != nil {
@@ -174,7 +142,7 @@ func (a *app) servicesEdit() *cobra.Command {
 		env         envFlags
 	)
 	cmd := &cobra.Command{
-		Use:               "edit <service>",
+		Use:               "service <name>",
 		Short:             "Change a service; anything you don't mention stays the same",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeServices,
@@ -268,7 +236,7 @@ func (a *app) servicesEdit() *cobra.Command {
 func (a *app) servicesDelete() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:               "delete <service>",
+		Use:               "service <name>",
 		Short:             "Delete a service and its volume",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeServices,
@@ -294,7 +262,7 @@ func (a *app) servicesDelete() *cobra.Command {
 func (a *app) servicesLogs() *cobra.Command {
 	var previous bool
 	cmd := &cobra.Command{
-		Use:               "logs <service>",
+		Use:               "service <name>",
 		Short:             "Follow a service's logs",
 		Long:              logsHelp,
 		Args:              cobra.ExactArgs(1),

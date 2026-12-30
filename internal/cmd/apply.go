@@ -496,7 +496,7 @@ func (p *planner) planService(ctx context.Context, want config.Service) error {
 		details = append(details, "kept: variables not in the file: "+names(kept))
 	}
 	if failed && !edit && !attach {
-		details = append(details, "its last deploy failed; `services edit` with the same --image retries it")
+		details = append(details, "its last deploy failed; `edit service` with the same --image retries it")
 	}
 
 	switch {

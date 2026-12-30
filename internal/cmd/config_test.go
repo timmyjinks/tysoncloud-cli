@@ -31,7 +31,7 @@ func configHarness(t *testing.T) *harness {
 
 func (h *harness) named(kind, name string) apitest.Object {
 	h.t.Helper()
-	out, _ := h.ok(kind, "list", "--json")
+	out, _ := h.ok("get", kind, "--json")
 	var items []map[string]any
 	if err := json.Unmarshal([]byte(out), &items); err != nil {
 		h.t.Fatal(err)
@@ -249,7 +249,7 @@ port = 81
 func TestConfigRefusesBeforeChanging(t *testing.T) {
 	h := configHarness(t)
 	web := h.web(nil)
-	h.ok("volumes", "attach", "web", "--mount-path", "/data", "--storage", "10")
+	h.ok("attach", "volume", "web", "--mount-path", "/data", "--storage", "10")
 	h.add("databases", apitest.Object{"name": "main", "engine": "postgres", "storage": 10, "env": map[string]string{"password": "p"}})
 	h.add("databases", apitest.Object{"name": "stuck", "engine": "postgres", "storage": 10})
 	timeout := credentialsTimeout

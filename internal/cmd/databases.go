@@ -18,14 +18,6 @@ const unsetStorageGB = 5
 
 const usageTimeout = 5 * time.Second
 
-func (a *app) databasesCmd() *cobra.Command {
-	c := group("databases", "Manage databases",
-		a.databasesList(), a.databasesGet(), a.databasesCreate(), a.databasesEdit(), a.databasesDelete(), a.databasesLogs(), a.databasesProxy())
-	c.Aliases = []string{"database", "db"}
-	a.environmentFlag(c)
-	return c
-}
-
 func (a *app) findDatabase(ctx context.Context, ref string) (*api.Client, api.Database, error) {
 	client, project, err := a.inEnvironment(ctx)
 	if err != nil {
@@ -40,73 +32,49 @@ func (a *app) findDatabase(ctx context.Context, ref string) (*api.Client, api.Da
 	return client, database, a.notFoundHere(err)
 }
 
-func (a *app) databasesList() *cobra.Command {
-	return &cobra.Command{
-		Use:   "list",
-		Short: "List databases",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, project, err := a.inEnvironment(cmd.Context())
-			if err != nil {
-				return err
-			}
-			databases, err := client.Databases(cmd.Context(), project.ID, a.env.ID)
-			if err != nil {
-				return err
-			}
-			return table(a, databases, []string{"NAME", "STATUS", "ENGINE", "STORAGE", "ID"}, func(d api.Database) []string {
-				return []string{d.Name, d.Status, d.Engine, gigabytes(d.StorageGB), d.ID}
-			})
-		},
-	}
+func (a *app) getDatabases() *cobra.Command {
+	cmd := &cobra.Command{Use: "databases [name]", Short: "List databases, or show one with its size and connection details"}
+	return getCmd(a, cmd, a.completeDatabases, (*api.Client).Databases,
+		[]string{"NAME", "STATUS", "ENGINE", "STORAGE", "ID"}, func(d api.Database) []string {
+			return []string{d.Name, d.Status, d.Engine, gigabytes(d.StorageGB), d.ID}
+		}, a.showDatabase)
 }
 
 func gigabytes(n int) string { return strconv.Itoa(n) + " GB" }
 
-func (a *app) databasesGet() *cobra.Command {
-	var show bool
-	cmd := &cobra.Command{
-		Use:               "get <database>",
-		Short:             "Show a database, its size and its connection details",
-		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: a.completeDatabases,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, found, err := a.findDatabase(cmd.Context(), args[0])
-			if err != nil {
-				return err
-			}
-			d, err := client.Database(cmd.Context(), found.ID)
-			if err != nil {
-				return err
-			}
-			d.Env = maskEnv(d.Env, show)
-			usage := databaseUsage(cmd.Context(), client, d.ID)
-			d.Usage = &usage
-			if a.json {
-				return output.JSON(a.out, d)
-			}
-			fields := [][2]string{{"Name", d.Name}, {"ID", d.ID}}
-			if d.Status != "" {
-				fields = append(fields, [2]string{"Status", d.Status})
-			}
-			if d.StatusReason != "" {
-				fields = append(fields, [2]string{"Status detail", d.StatusReason})
-			}
-			fields = append(fields,
-				[2]string{"Engine", d.Engine}, [2]string{"Storage", gigabytes(d.StorageGB)},
-				[2]string{"Data size", usedSize(usage, usage.DataBytes)},
-				[2]string{"WAL size", usedSize(usage, usage.WALBytes)},
-				[2]string{"Private domain", d.InternalDomain}, [2]string{"Port", strconv.Itoa(d.Port)},
-			)
-			if err := output.Fields(a.out, fields...); err != nil {
-				return err
-			}
-			a.printEnv("Credentials", d.Env)
-			return nil
-		},
+func (a *app) showDatabase(ctx context.Context, ref string, secrets bool) error {
+	client, found, err := a.findDatabase(ctx, ref)
+	if err != nil {
+		return err
 	}
-	showSecretsFlag(cmd, &show)
-	return cmd
+	d, err := client.Database(ctx, found.ID)
+	if err != nil {
+		return err
+	}
+	d.Env = maskEnv(d.Env, secrets)
+	usage := databaseUsage(ctx, client, d.ID)
+	d.Usage = &usage
+	if a.json {
+		return output.JSON(a.out, d)
+	}
+	fields := [][2]string{{"Name", d.Name}, {"ID", d.ID}}
+	if d.Status != "" {
+		fields = append(fields, [2]string{"Status", d.Status})
+	}
+	if d.StatusReason != "" {
+		fields = append(fields, [2]string{"Status detail", d.StatusReason})
+	}
+	fields = append(fields,
+		[2]string{"Engine", d.Engine}, [2]string{"Storage", gigabytes(d.StorageGB)},
+		[2]string{"Data size", usedSize(usage, usage.DataBytes)},
+		[2]string{"WAL size", usedSize(usage, usage.WALBytes)},
+		[2]string{"Private domain", d.InternalDomain}, [2]string{"Port", strconv.Itoa(d.Port)},
+	)
+	if err := output.Fields(a.out, fields...); err != nil {
+		return err
+	}
+	a.printEnv("Credentials", d.Env)
+	return nil
 }
 
 // databaseUsage never fails: sizes are extra, and an older API or a database
@@ -142,7 +110,7 @@ func (a *app) databasesCreate() *cobra.Command {
 	var engine string
 	var storage int
 	cmd := &cobra.Command{
-		Use:   "create <name>",
+		Use:   "database <name>",
 		Short: "Create a database and print its ID",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -174,7 +142,7 @@ func (a *app) databasesEdit() *cobra.Command {
 	var name string
 	var storage int
 	cmd := &cobra.Command{
-		Use:               "edit <database>",
+		Use:               "database <name>",
 		Short:             "Rename a database or give it more storage",
 		Long:              "Rename a database or give it more storage. The engine can't be changed, and storage can't shrink.",
 		Args:              cobra.ExactArgs(1),
@@ -222,7 +190,7 @@ func (a *app) databasesEdit() *cobra.Command {
 func (a *app) databasesDelete() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:               "delete <database>",
+		Use:               "database <name>",
 		Short:             "Delete a database and its data",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeDatabases,
@@ -247,7 +215,7 @@ func (a *app) databasesDelete() *cobra.Command {
 
 func (a *app) databasesLogs() *cobra.Command {
 	return &cobra.Command{
-		Use:   "logs <database>",
+		Use:   "database <name>",
 		Short: "Follow a database's logs",
 		Long: logsHelp + `
 

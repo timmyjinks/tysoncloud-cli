@@ -27,11 +27,10 @@ type shellFunc func(ctx context.Context, opts api.ShellOptions) (int, error)
 
 func shellCmd(parent string, open func(ctx context.Context, ref string) (shellFunc, error), a *app) *cobra.Command {
 	return &cobra.Command{
-		Use:     "ssh <service> [-- command...]",
-		Aliases: []string{"shell"},
+		Use:     "service <name> [-- command...]",
 		Short:   "Open a shell in a service's container",
 		Long:    shellHelp,
-		Example: fmt.Sprintf("  tysoncloud %[1]s ssh web\n  tysoncloud %[1]s ssh web -- ls -la /data", parent),
+		Example: fmt.Sprintf("  tysoncloud %[1]s web\n  tysoncloud %[1]s web -- ls -la /data", parent),
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 1 && cmd.ArgsLenAtDash() != 1 {
 				return fmt.Errorf("put -- before the command to run, like `%s web -- ls`", cmd.CommandPath())
@@ -56,7 +55,7 @@ func shellCmd(parent string, open func(ctx context.Context, ref string) (shellFu
 }
 
 func (a *app) servicesSSH() *cobra.Command {
-	return shellCmd("services", func(ctx context.Context, ref string) (shellFunc, error) {
+	return shellCmd("ssh service", func(ctx context.Context, ref string) (shellFunc, error) {
 		client, s, err := a.findService(ctx, ref)
 		return func(ctx context.Context, opts api.ShellOptions) (int, error) {
 			return client.ServiceShell(ctx, s.ProjectID, s.ID, opts)
@@ -65,7 +64,7 @@ func (a *app) servicesSSH() *cobra.Command {
 }
 
 func (a *app) githubSSH() *cobra.Command {
-	return shellCmd("github services", func(ctx context.Context, ref string) (shellFunc, error) {
+	return shellCmd("ssh github service", func(ctx context.Context, ref string) (shellFunc, error) {
 		client, s, err := a.findGithubService(ctx, ref)
 		return func(ctx context.Context, opts api.ShellOptions) (int, error) {
 			return client.GithubServiceShell(ctx, s.ProjectID, s.ID, opts)

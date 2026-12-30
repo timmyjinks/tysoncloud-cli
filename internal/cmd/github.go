@@ -16,14 +16,6 @@ import (
 
 var errNoGithub = errors.New("GitHub isn't connected; connect it in the dashboard at " + config.DashboardURL)
 
-func (a *app) githubCmd() *cobra.Command {
-	services := group("services", "Manage services built from GitHub repositories",
-		a.githubList(), a.githubGet(), a.githubCreate(), a.githubEdit(), a.githubDelete(), a.githubRedeploy(), a.githubLogs(), a.githubProxy(), a.githubSSH())
-	services.Aliases = []string{"service"}
-	a.environmentFlag(services)
-	return group("github", "Deploy from GitHub repositories", a.githubStatus(), a.githubRepos(), services)
-}
-
 func (a *app) githubStatus() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
@@ -126,62 +118,38 @@ func (a *app) findGithubService(ctx context.Context, ref string) (*api.Client, a
 	return client, service, a.notFoundHere(err)
 }
 
-func (a *app) githubList() *cobra.Command {
-	return &cobra.Command{
-		Use:   "list",
-		Short: "List GitHub services",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, project, err := a.inEnvironment(cmd.Context())
-			if err != nil {
-				return err
-			}
-			services, err := client.GithubServices(cmd.Context(), project.ID, a.env.ID)
-			if err != nil {
-				return err
-			}
-			return table(a, services, []string{"NAME", "STATUS", "REPOSITORY", "BRANCH", "PORT", "DOMAIN", "ID"}, func(s api.GithubService) []string {
-				return []string{s.Name, s.Status, s.Repo, s.Branch, strconv.Itoa(s.Port), domainCell(s.PublicDomain, s.Public), s.ID}
-			})
-		},
-	}
+func (a *app) getGithubServices() *cobra.Command {
+	cmd := &cobra.Command{Use: "services [name]", Short: "List GitHub services, or show one"}
+	return getCmd(a, cmd, a.completeGithubServices, (*api.Client).GithubServices,
+		[]string{"NAME", "STATUS", "REPOSITORY", "BRANCH", "PORT", "DOMAIN", "ID"}, func(s api.GithubService) []string {
+			return []string{s.Name, s.Status, s.Repo, s.Branch, strconv.Itoa(s.Port), domainCell(s.PublicDomain, s.Public), s.ID}
+		}, a.showGithubService)
 }
 
-func (a *app) githubGet() *cobra.Command {
-	var show bool
-	cmd := &cobra.Command{
-		Use:               "get <service>",
-		Short:             "Show a GitHub service",
-		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: a.completeGithubServices,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, found, err := a.findGithubService(cmd.Context(), args[0])
-			if err != nil {
-				return err
-			}
-			s, err := client.GithubService(cmd.Context(), found.ID)
-			if err != nil {
-				return err
-			}
-			s.Env = maskEnv(s.Env, show)
-			if a.json {
-				return output.JSON(a.out, s)
-			}
-			if err := output.Fields(a.out,
-				[2]string{"Name", s.Name}, [2]string{"ID", s.ID}, [2]string{"Status", s.Status},
-				[2]string{"Repository", s.Repo}, [2]string{"Branch", s.Branch}, [2]string{"Commit", s.CommitSHA}, [2]string{"Root directory", s.RootDir},
-				[2]string{"Port", strconv.Itoa(s.Port)},
-				[2]string{"Visibility", visibility(s.Public)},
-				[2]string{"Public domain", domainField(s.PublicDomain, s.ID, s.Public)}, [2]string{"Private domain", s.PrivateDomain},
-			); err != nil {
-				return err
-			}
-			a.printEnv("Environment", s.Env)
-			return nil
-		},
+func (a *app) showGithubService(ctx context.Context, ref string, secrets bool) error {
+	client, found, err := a.findGithubService(ctx, ref)
+	if err != nil {
+		return err
 	}
-	showSecretsFlag(cmd, &show)
-	return cmd
+	s, err := client.GithubService(ctx, found.ID)
+	if err != nil {
+		return err
+	}
+	s.Env = maskEnv(s.Env, secrets)
+	if a.json {
+		return output.JSON(a.out, s)
+	}
+	if err := output.Fields(a.out,
+		[2]string{"Name", s.Name}, [2]string{"ID", s.ID}, [2]string{"Status", s.Status},
+		[2]string{"Repository", s.Repo}, [2]string{"Branch", s.Branch}, [2]string{"Commit", s.CommitSHA}, [2]string{"Root directory", s.RootDir},
+		[2]string{"Port", strconv.Itoa(s.Port)},
+		[2]string{"Visibility", visibility(s.Public)},
+		[2]string{"Public domain", domainField(s.PublicDomain, s.ID, s.Public)}, [2]string{"Private domain", s.PrivateDomain},
+	); err != nil {
+		return err
+	}
+	a.printEnv("Environment", s.Env)
+	return nil
 }
 
 func (a *app) githubCreate() *cobra.Command {
@@ -194,9 +162,9 @@ func (a *app) githubCreate() *cobra.Command {
 		env                   envFlags
 	)
 	cmd := &cobra.Command{
-		Use:     "create <name>",
+		Use:     "service <name>",
 		Short:   "Build and deploy a repository, and print the new service's ID",
-		Example: "  tysoncloud github services create web --repo me/site --port 3000",
+		Example: "  tysoncloud create github service web --repo me/site --port 3000",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := errors.Join(requireName(args[0]), requirePort(port)); err != nil {
@@ -259,7 +227,7 @@ func (a *app) githubCreate() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&repo, "repo", "", "repository, as owner/name")
-	cmd.Flags().Int64Var(&repoID, "repo-id", 0, "GitHub's repository ID; only needed if 'github repos' doesn't show it")
+	cmd.Flags().Int64Var(&repoID, "repo-id", 0, "GitHub's repository ID; only needed if 'get github repos' doesn't show it")
 	cmd.Flags().StringVar(&branch, "branch", "", "branch to deploy (default: the repository's default branch)")
 	cmd.Flags().StringVar(&rootDir, "root-dir", ".", "directory to build, relative to the repository")
 	completeFiles(cmd, "root-dir")
@@ -285,12 +253,12 @@ func findRepo(ctx context.Context, client *api.Client, name string) (api.GithubR
 	if repos.TotalCount > len(repos.Repositories) {
 		return api.GithubRepo{}, fmt.Errorf("repository %q isn't among the first %d the API returns; pass its ID with --repo-id", name, len(repos.Repositories))
 	}
-	return api.GithubRepo{}, fmt.Errorf("TYSONCLOUD can't access repository %q; see `tysoncloud github repos`, and `tysoncloud github status` for where to grant access", name)
+	return api.GithubRepo{}, fmt.Errorf("TYSONCLOUD can't access repository %q; see `tysoncloud get github repos`, and `tysoncloud get github status` for where to grant access", name)
 }
 
 // buildStarted explains that the work carries on in the background.
 func (a *app) buildStarted(projectID, serviceID string) {
-	command := fmt.Sprintf("tysoncloud github services logs %s --project %s", serviceID, projectID)
+	command := fmt.Sprintf("tysoncloud logs github service %s --project %s", serviceID, projectID)
 	if a.env.ID != "" {
 		command += " --environment " + a.env.ID
 	}
@@ -315,7 +283,7 @@ func (a *app) githubEdit() *cobra.Command {
 		env          envFlags
 	)
 	cmd := &cobra.Command{
-		Use:   "edit <service>",
+		Use:   "service <name>",
 		Short: "Change a GitHub service; anything you don't mention stays the same",
 		Long: `Change a GitHub service. Anything you don't mention stays the same.
 
@@ -439,7 +407,7 @@ func githubDomain(cmd *cobra.Command, flags domainFlags, current api.GithubServi
 
 func (a *app) githubRedeploy() *cobra.Command {
 	return &cobra.Command{
-		Use:               "redeploy <service>",
+		Use:               "service <name>",
 		Short:             "Rebuild a GitHub service from its branch",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeGithubServices,
@@ -461,7 +429,7 @@ func (a *app) githubRedeploy() *cobra.Command {
 func (a *app) githubDelete() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:               "delete <service>",
+		Use:               "service <name>",
 		Short:             "Delete a GitHub service (the repository isn't touched)",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeGithubServices,
@@ -487,7 +455,7 @@ func (a *app) githubDelete() *cobra.Command {
 func (a *app) githubLogs() *cobra.Command {
 	var previous bool
 	cmd := &cobra.Command{
-		Use:   "logs <service>",
+		Use:   "service <name>",
 		Short: "Follow a GitHub service's build or runtime logs",
 		Long: logsHelp + `
 

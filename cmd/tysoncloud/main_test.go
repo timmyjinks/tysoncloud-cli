@@ -70,27 +70,27 @@ func TestEndToEnd(t *testing.T) {
 	if out, _ := b.run(true, "--version"); !strings.Contains(out, "v9.9.9") {
 		t.Errorf("version = %s", out)
 	}
-	b.run(true, "projects", "create", "demo")
-	b.run(true, "projects", "use", "demo")
-	b.run(true, "services", "create", "web", "--image", "app:1", "--port", "80", "--env", "KEY=s3cret", "--domain", "shop")
-	b.run(true, "services", "edit", "web", "--image", "app:2")
-	out, _ := b.run(true, "services", "get", "web", "--json", "--show-secrets")
+	b.run(true, "create", "project", "demo")
+	b.run(true, "use", "project", "demo")
+	b.run(true, "create", "service", "web", "--image", "app:1", "--port", "80", "--env", "KEY=s3cret", "--domain", "shop")
+	b.run(true, "edit", "service", "web", "--image", "app:2")
+	out, _ := b.run(true, "get", "service", "web", "--json", "--show-secrets")
 	for _, want := range []string{`"app:2"`, `"s3cret"`, `"tc-shop.tysonjenkins.dev"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("after edit, %s is missing", want)
 		}
 	}
-	b.run(true, "services", "logs", "web")
-	b.run(true, "volumes", "attach", "web", "--mount-path", "/data", "--storage", "1")
-	b.run(true, "databases", "create", "main", "--storage", "5")
-	b.run(true, "databases", "list")
+	b.run(true, "logs", "service", "web")
+	b.run(true, "attach", "volume", "web", "--mount-path", "/data", "--storage", "1")
+	b.run(true, "create", "database", "main", "--storage", "5")
+	b.run(true, "get", "databases")
 	b.run(true, "config", "init")
 	if _, stderr := b.run(false, "config", "apply", "--yes"); !strings.Contains(stderr, `service "web"`) {
 		t.Errorf("apply didn't refuse: %s", stderr)
 	}
-	b.run(false, "projects", "delete", "demo")
-	b.run(true, "projects", "delete", "demo", "--yes")
-	if _, stderr := b.run(false, "login"); !strings.Contains(stderr, "login isn't available in this build") {
+	b.run(false, "delete", "project", "demo")
+	b.run(true, "delete", "project", "demo", "--yes")
+	if _, stderr := b.run(false, "auth", "login"); !strings.Contains(stderr, "login isn't available in this build") {
 		t.Errorf("login without settings said %s", stderr)
 	}
 }
@@ -104,7 +104,7 @@ func TestEndToEndLogin(t *testing.T) {
 	api.Accept(func(token string) bool { return strings.Count(token, ".") == 2 })
 	b := build(t, api.URL, "-X "+configPackage+".DefaultClerkClientID="+clerktest.ClientID+" -X "+configPackage+".DefaultClerkURL="+clerk.URL)
 
-	cmd := b.command("login", "--no-browser")
+	cmd := b.command("auth", "login", "--no-browser")
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -136,13 +136,13 @@ func TestEndToEndLogin(t *testing.T) {
 	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("credentials file: %v, %v", info, err)
 	}
-	b.run(true, "whoami")
-	b.run(true, "logout")
+	b.run(true, "auth", "whoami")
+	b.run(true, "auth", "logout")
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
 		t.Errorf("credentials survived logout: %v", err)
 	}
 	if len(clerk.Revoked()) != 1 {
 		t.Error("logout didn't revoke")
 	}
-	b.run(false, "whoami")
+	b.run(false, "auth", "whoami")
 }
