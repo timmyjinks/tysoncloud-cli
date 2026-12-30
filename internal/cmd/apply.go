@@ -42,6 +42,9 @@ type planner struct {
 	github    []api.GithubService
 	databases []api.Database
 	creds     map[string]map[string]string // by database ID
+	// production is which service has each custom domain in production, when
+	// that isn't the environment being changed.
+	production map[string]string
 
 	plan        []planned
 	steps       []step
@@ -88,15 +91,21 @@ func byName[T any](kind, name string, items []T, k key[T]) (found T, ok bool, er
 
 func (p *planner) build(ctx context.Context) error {
 	var err error
-	if p.services, err = p.client.Services(ctx, p.project.ID); err != nil {
+	if p.services, err = p.client.Services(ctx, p.project.ID, p.a.env.ID); err != nil {
 		return err
 	}
-	if p.databases, err = p.client.Databases(ctx, p.project.ID); err != nil {
+	if p.databases, err = p.client.Databases(ctx, p.project.ID, p.a.env.ID); err != nil {
 		return err
 	}
 	// Only needed for their domains and private domains.
-	if p.github, err = p.client.GithubServices(ctx, p.project.ID); err != nil {
+	if p.github, err = p.client.GithubServices(ctx, p.project.ID, p.a.env.ID); err != nil {
 		return err
+	}
+
+	if p.a.env.ID != "" && !p.a.env.IsProduction() {
+		if err := p.loadProductionDomains(ctx); err != nil {
+			return err
+		}
 	}
 
 	for _, want := range p.file.Databases {
@@ -123,7 +132,7 @@ func (p *planner) planDatabase(want config.Database) {
 		return
 	}
 	if !found {
-		spec := api.DatabaseSpec{Name: want.Name, Engine: want.Engine, StorageGB: want.StorageGB}
+		spec := api.DatabaseSpec{Name: want.Name, Engine: want.Engine, StorageGB: want.StorageGB, EnvironmentID: p.a.env.ID}
 		if spec.StorageGB == 0 {
 			spec.StorageGB = unsetStorageGB
 		}
@@ -133,7 +142,7 @@ func (p *planner) planDatabase(want config.Database) {
 				return err
 			}
 			// Services may refer to it.
-			databases, err := p.client.Databases(ctx, p.project.ID)
+			databases, err := p.client.Databases(ctx, p.project.ID, p.a.env.ID)
 			p.databases = databases
 			return err
 		})
@@ -326,6 +335,27 @@ func (p *planner) readyEnv(ctx context.Context, s config.Service) (map[string]st
 	return env, err
 }
 
+// loadProductionDomains is for files written for production: applying one to
+// another environment would otherwise only fail halfway, on a taken domain.
+func (p *planner) loadProductionDomains(ctx context.Context) error {
+	services, err := p.client.Services(ctx, p.project.ID, "")
+	if err != nil {
+		return err
+	}
+	github, err := p.client.GithubServices(ctx, p.project.ID, "")
+	if err != nil {
+		return err
+	}
+	p.production = map[string]string{}
+	for _, s := range services {
+		p.production[customLabel(s.PublicDomain, s.ID)] = fmt.Sprintf("service %q in production", s.Name)
+	}
+	for _, s := range github {
+		p.production[customLabel(s.PublicDomain, s.ID)] = fmt.Sprintf("GitHub service %q in production", s.Name)
+	}
+	return nil
+}
+
 // domainHolder names another service in the project that has the domain.
 func (p *planner) domainHolder(label, except string) string {
 	for _, s := range p.services {
@@ -338,7 +368,7 @@ func (p *planner) domainHolder(label, except string) string {
 			return fmt.Sprintf("GitHub service %q", s.Name)
 		}
 	}
-	return ""
+	return p.production[label]
 }
 
 func (p *planner) checkHolder(what, label, except string) {
@@ -559,10 +589,11 @@ func (p *planner) planCreate(what string, want config.Service, label string) {
 		}
 		if err := p.client.CreateService(ctx, p.project.ID, api.ServiceCreate{
 			Name: want.Name, Image: want.Image, Port: want.Port, Domain: domainPayload(label), Env: text, Public: want.Public,
+			EnvironmentID: p.a.env.ID,
 		}); err != nil {
 			return err
 		}
-		if p.services, err = p.client.Services(ctx, p.project.ID); err != nil {
+		if p.services, err = p.client.Services(ctx, p.project.ID, p.a.env.ID); err != nil {
 			return err
 		}
 		if !isPrivate(want.Public) {
@@ -611,7 +642,7 @@ func (p *planner) planKept() {
 }
 
 func (p *planner) print() {
-	p.a.message("Plan for project %q:", p.project.Name)
+	p.a.message("Plan for project %q%s:", p.project.Name, p.a.where())
 	for _, item := range p.plan {
 		p.a.message("  %-9s  %s", item.verb, item.what)
 		for _, detail := range item.details {

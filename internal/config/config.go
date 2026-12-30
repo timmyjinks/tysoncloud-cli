@@ -29,6 +29,7 @@ const (
 
 	EnvAPIURL        = "TYSONCLOUD_API_URL"
 	EnvToken         = "TYSONCLOUD_TOKEN"
+	EnvEnvironment   = "TYSONCLOUD_ENVIRONMENT"
 	EnvProject       = "TYSONCLOUD_PROJECT"
 	EnvClerkClientID = "TYSONCLOUD_CLERK_CLIENT_ID"
 	EnvClerkURL      = "TYSONCLOUD_CLERK_URL"

@@ -48,14 +48,22 @@ func (a *app) projectsGet() *cobra.Command {
 			if len(args) == 1 {
 				a.project = args[0]
 			}
-			_, project, err := a.inProject(cmd.Context())
+			client, project, err := a.inProject(cmd.Context())
 			if err != nil {
 				return err
 			}
 			if a.json {
 				return output.JSON(a.out, project)
 			}
-			return output.Fields(a.out, [2]string{"Name", project.Name}, [2]string{"ID", project.ID})
+			fields := [][2]string{{"Name", project.Name}, {"ID", project.ID}}
+			if project.PreviewBaseID != "" {
+				base, err := findEnvironment(cmd.Context(), client, project.ID, project.PreviewBaseID)
+				if err != nil {
+					return err
+				}
+				fields = append(fields, [2]string{"Previews copy", base.Name})
+			}
+			return output.Fields(a.out, fields...)
 		},
 	}
 }
@@ -82,15 +90,25 @@ func (a *app) projectsCreate() *cobra.Command {
 }
 
 func (a *app) projectsEdit() *cobra.Command {
-	var name string
+	var name, previewsFrom string
 	cmd := &cobra.Command{
-		Use:               "edit <project>",
-		Short:             "Rename a project",
+		Use:   "edit <project>",
+		Short: "Rename a project, or choose which environment its previews copy",
+		Long: `Rename a project, or choose which environment its pull request previews copy.
+
+Each open pull request gets its own copy of that environment, with empty
+databases. Secrets are copied too, so choose one whose keys are safe to use in
+previews. It's production unless you change it.`,
+		Example:           "  tysoncloud projects edit demo --name shop\n  tysoncloud projects edit demo --previews-from staging",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeProjects,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := requireName(name); err != nil {
-				return err
+			var update api.ProjectUpdate
+			if cmd.Flags().Changed("name") {
+				if err := requireName(name); err != nil {
+					return err
+				}
+				update.Name = &name
 			}
 			client, err := a.client()
 			if err != nil {
@@ -100,16 +118,35 @@ func (a *app) projectsEdit() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := client.RenameProject(cmd.Context(), project.ID, name); err != nil {
+			var base api.Environment
+			if cmd.Flags().Changed("previews-from") {
+				if base, err = findEnvironment(cmd.Context(), client, project.ID, previewsFrom); err != nil {
+					return err
+				}
+				update.PreviewBaseID = &base.ID
+			}
+			if err := client.UpdateProject(cmd.Context(), project.ID, update); err != nil {
 				return err
 			}
+			if update.PreviewBaseID != nil {
+				a.message("Pull request previews of project %q now copy environment %q.", project.Name, base.Name)
+			}
+			if update.Name == nil {
+				return nil
+			}
 			a.message("Renamed project %q to %q.", project.Name, name)
-
 			return updateDefaultProject(project.ID, &config.ProjectRef{ID: project.ID, Name: name})
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "new name")
-	_ = cmd.MarkFlagRequired("name")
+	cmd.Flags().StringVar(&previewsFrom, "previews-from", "", "environment that pull request previews copy")
+	_ = cmd.RegisterFlagCompletionFunc("previews-from", func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+		if len(args) > 0 {
+			a.project = args[0] // the one being edited, not the selected one
+		}
+		return a.completeEnvironmentFlag(cmd, args, toComplete)
+	})
+	cmd.MarkFlagsOneRequired("name", "previews-from")
 	return cmd
 }
 

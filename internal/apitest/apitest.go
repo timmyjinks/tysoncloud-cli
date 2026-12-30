@@ -38,13 +38,17 @@ type Server struct {
 	NoVisibility bool
 	// NoPreviousLogs makes it an older API that ignores "previous".
 	NoPreviousLogs bool
+	// NoEnvironments makes it an older API that ignores environments.
+	NoEnvironments bool
+	// Promotion is the plan for promoting any environment.
+	Promotion Object
 
 	mu       sync.Mutex
 	accept   func(token string) bool
 	nextID   int
 	requests []Request
 	projects []Object
-	children map[string][]Object // "services", "github_services", "databases"
+	children map[string][]Object // "services", "github_services", "databases", "environments"
 	volumes  map[string]Object   // by service ID
 	// Usage is what each database reports, by ID. A database without an entry
 	// answers 404, as an API older than the endpoint does.
@@ -80,7 +84,8 @@ func (s *Server) accepts(token string) bool {
 }
 
 // Add stores an object directly and returns its ID. kind is "projects" or a
-// child collection.
+// child collection. A project comes with a production environment, which is
+// where children without an environment_id are.
 func (s *Server) Add(kind string, o Object) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -93,7 +98,19 @@ func (s *Server) add(kind string, o Object) string {
 	o["id"] = id
 	if kind == "projects" {
 		s.projects = append(s.projects, o)
+		s.add("environments", Object{"project_id": id, "name": "production"})
 		return id
+	}
+	if kind == "environments" {
+		s.children[kind] = append(s.children[kind], o)
+		return id
+	}
+	if environment, _ := o["environment_id"].(string); environment == "" {
+		for _, e := range s.children["environments"] {
+			if e["project_id"] == o["project_id"] && e["name"] == "production" {
+				o["environment_id"] = e["id"]
+			}
+		}
 	}
 	switch {
 	case kind == "databases" && o["internal_domain"] == nil:
@@ -177,10 +194,14 @@ func parseEnv(raw any) map[string]string {
 	return env
 }
 
-func withoutEnv(list []Object, project string) []Object {
+// withoutEnv lists what is in an environment, or in production if it's empty.
+func (s *Server) withoutEnv(kind, project, environment string) []Object {
 	out := []Object{}
-	for _, o := range list {
+	for _, o := range s.children[kind] {
 		if o["project_id"] != project {
+			continue
+		}
+		if e := s.find("environments", fmt.Sprint(o["environment_id"])); environment == "" && e["name"] != "production" || environment != "" && e["id"] != environment {
 			continue
 		}
 		c := Object{}
@@ -238,7 +259,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case parts[0] == "projects" && len(parts) <= 2:
 		s.project(w, r.Method, parts, body)
 	case parts[0] == "projects":
-		s.inProject(w, r.Method, parts, body)
+		s.inProject(w, r, parts, body)
 	case parts[0] == "services" && len(parts) == 3:
 		if v := s.volumes[parts[1]]; v != nil {
 			reply(w, 200, v)
@@ -307,7 +328,11 @@ func (s *Server) project(w http.ResponseWriter, method string, parts []string, b
 	case p == nil:
 		fail(w, 404, "We couldn't find that project.")
 	case method == "PUT":
-		p["name"] = body["name"]
+		for _, field := range []string{"name", "preview_base_environment_id"} {
+			if body[field] != nil {
+				p[field] = body[field]
+			}
+		}
 	case method == "DELETE":
 		s.projects = remove(s.projects, parts[1])
 		w.WriteHeader(204)
@@ -324,23 +349,32 @@ func remove(list []Object, id string) []Object {
 	return out
 }
 
-func (s *Server) inProject(w http.ResponseWriter, method string, parts []string, body Object) {
-	project, kind := parts[1], parts[2]
+func (s *Server) inProject(w http.ResponseWriter, r *http.Request, parts []string, body Object) {
+	method, project, kind := r.Method, parts[1], parts[2]
 	if s.find("projects", project) == nil {
 		fail(w, 404, "We couldn't find that project.")
 		return
 	}
 
+	if kind == "environments" {
+		s.environments(w, method, parts, body)
+		return
+	}
+
 	if len(parts) == 3 {
 		if method == "GET" {
-			reply(w, 200, withoutEnv(s.children[kind], project))
+			environment := r.URL.Query().Get("environment")
+			if s.NoEnvironments {
+				environment = ""
+			}
+			reply(w, 200, s.withoutEnv(kind, project, environment))
 			return
 		}
 		if image, _ := body["image"].(string); strings.HasPrefix(image, "registry.internal/") {
 			fail(w, 400, "Images from the TYSONCLOUD build registry can't be used directly.")
 			return
 		}
-		o := Object{"project_id": project, "name": body["name"], "port": body["port"], "status": "running", "env": parseEnv(body["env"])}
+		o := Object{"project_id": project, "name": body["name"], "port": body["port"], "status": "running", "env": parseEnv(body["env"]), "environment_id": body["environment_id"]}
 		switch kind {
 		case "services":
 			o["image"] = body["image"]
@@ -413,6 +447,49 @@ func (s *Server) inProject(w http.ResponseWriter, method string, parts []string,
 			o["branch"] = body["branch"]
 		}
 		reply(w, 200, o)
+	}
+}
+
+func (s *Server) environments(w http.ResponseWriter, method string, parts []string, body Object) {
+	if s.NoEnvironments {
+		w.WriteHeader(http.StatusMethodNotAllowed) // what its router answers
+		return
+	}
+	if len(parts) == 3 {
+		if method == "POST" {
+			o := Object{"project_id": parts[1], "name": body["name"], "resources": 0}
+			if body["copy_from"] != nil {
+				o["resources"] = 2
+			}
+			s.add("environments", o)
+			reply(w, 201, o)
+			return
+		}
+		out := []Object{}
+		for _, e := range s.children["environments"] {
+			if e["project_id"] == parts[1] {
+				out = append(out, e)
+			}
+		}
+		reply(w, 200, out)
+		return
+	}
+	e := s.find("environments", parts[3])
+	switch {
+	case e == nil:
+		fail(w, 404, "We couldn't find that environment.")
+	case len(parts) == 5 && method == "GET":
+		reply(w, 200, s.Promotion)
+	case len(parts) == 5 && body["fingerprint"] != s.Promotion["fingerprint"]:
+		fail(w, 409, "Something changed since you reviewed this. Please review the changes again.")
+	case len(parts) == 5:
+		reply(w, 202, Object{"items": body["items"]})
+	case method == "PUT":
+		e["name"] = body["name"]
+		reply(w, 200, e)
+	case method == "DELETE":
+		s.children["environments"] = remove(s.children["environments"], parts[3])
+		w.WriteHeader(204)
 	}
 }
 

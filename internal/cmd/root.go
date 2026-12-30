@@ -31,6 +31,9 @@ type app struct {
 	apiURL  string
 	project string
 	json    bool
+
+	environment string          // the --environment flag
+	env         api.Environment // what inEnvironment selected; empty for production by default
 }
 
 // Main runs the CLI and returns its exit code.
@@ -84,7 +87,7 @@ func (a *app) issue(line int, message string) {
 func (a *app) rootCmd() *cobra.Command {
 	root := group("tysoncloud", "Deploy and manage services on TYSONCLOUD",
 		a.loginCmd(), a.logoutCmd(), a.whoamiCmd(),
-		a.projectsCmd(), a.servicesCmd(), a.githubCmd(),
+		a.projectsCmd(), a.environmentsCmd(), a.servicesCmd(), a.githubCmd(),
 		a.databasesCmd(), a.volumesCmd(), a.configCmd(),
 		a.updateCmd(),
 	)
@@ -227,10 +230,11 @@ func (e *notFoundError) Error() string { return fmt.Sprintf("no %s named %q", e.
 // key gives a resource's ID and name.
 type key[T any] func(T) (id, name string)
 
-func projectKey(p api.Project) (string, string)      { return p.ID, p.Name }
-func serviceKey(s api.Service) (string, string)      { return s.ID, s.Name }
-func githubKey(s api.GithubService) (string, string) { return s.ID, s.Name }
-func databaseKey(d api.Database) (string, string)    { return d.ID, d.Name }
+func projectKey(p api.Project) (string, string)         { return p.ID, p.Name }
+func serviceKey(s api.Service) (string, string)         { return s.ID, s.Name }
+func githubKey(s api.GithubService) (string, string)    { return s.ID, s.Name }
+func databaseKey(d api.Database) (string, string)       { return d.ID, d.Name }
+func environmentKey(e api.Environment) (string, string) { return e.ID, e.Name }
 
 // resolve finds an item by exact ID, or else by exact name.
 func resolve[T any](kind, ref string, items []T, k key[T]) (T, error) {

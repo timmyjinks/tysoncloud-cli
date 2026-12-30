@@ -44,6 +44,7 @@ func newHarness(t *testing.T) *harness {
 	t.Setenv(config.EnvAPIURL, s.URL)
 	t.Setenv(config.EnvToken, "good")
 	t.Setenv(config.EnvProject, "demo")
+	t.Setenv(config.EnvEnvironment, "")
 	t.Setenv(config.EnvClerkClientID, "")
 	t.Setenv(config.EnvClerkURL, "")
 	t.Setenv("SSH_CONNECTION", "")

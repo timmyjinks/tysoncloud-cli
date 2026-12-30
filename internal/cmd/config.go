@@ -146,9 +146,12 @@ Write $${ for a literal ${.`,
 			}
 
 			ctx := cmd.Context()
-			client, project, err := a.inProject(ctx)
+			client, project, err := a.inEnvironment(ctx)
 			if err != nil {
 				return err
+			}
+			if a.env.IsPreview() {
+				return fmt.Errorf("%s is a pull request preview, which follows its pull request; config files can't be applied to it", a.env.Name)
 			}
 			p := &planner{a: a, client: client, project: project, file: parsed, dir: filepath.Dir(file), creds: map[string]map[string]string{}}
 			if err := p.build(ctx); err != nil {
@@ -160,7 +163,7 @@ Write $${ for a literal ${.`,
 				}
 			}
 			if len(p.problems) > 0 {
-				a.message("Can't apply %s to project %q:", file, project.Name)
+				a.message("Can't apply %s to project %q%s:", file, project.Name, a.where())
 				for _, problem := range p.problems {
 					a.issue(0, problem)
 				}
@@ -189,5 +192,6 @@ Write $${ for a literal ${.`,
 	fileFlag(cmd, &file)
 	yesFlag(cmd, &yes)
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show the plan and change nothing")
+	a.environmentFlag(cmd)
 	return cmd
 }

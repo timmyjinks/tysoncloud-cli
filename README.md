@@ -75,6 +75,7 @@ tysoncloud services logs web --previous   # what it printed before it last stopp
 |---|---|
 | Login | `login [--device] [--no-browser]`, `logout`, `whoami` |
 | `projects` | `list`, `get`, `create`, `edit`, `delete`, `use` |
+| `environments` | `list`, `get`, `create`, `edit`, `delete`, `promote` |
 | `services` | `list`, `get`, `create`, `edit`, `delete`, `logs`, `ssh`, `proxy` |
 | `github` | `status`, `repos` |
 | `github services` | `list`, `get`, `create`, `edit`, `delete`, `redeploy`, `logs`, `ssh`, `proxy` |
@@ -85,7 +86,9 @@ tysoncloud services logs web --previous   # what it printed before it last stopp
 
 - The project comes from `--project`, then `TYSONCLOUD_PROJECT`, then
   `projects use`.
-- Projects, services and databases can be given by name or ID.
+- `services`, `github services`, `databases`, `volumes` and `config apply` work on
+  production unless you pass `--environment` or set `TYSONCLOUD_ENVIRONMENT`.
+- Projects, environments, services and databases can be given by name or ID.
 - `logs` shows why a crashed container stopped and its last lines. `--previous`
   gets those after it has recovered, until the next deploy.
 - `--json` prints JSON. Data goes to stdout and messages to stderr, and `create`
@@ -97,6 +100,47 @@ tysoncloud services logs web --previous   # what it printed before it last stopp
 - `--env-file` takes `KEY=value` lines. Blank lines and `#` comments are skipped,
   and one pair of quotes around a value is removed. Values can't contain line
   breaks.
+
+## Environments and previews
+
+An environment is a separate copy of a project's services and databases. Every
+project has `production`. Each open pull request on a GitHub service's repository
+gets a preview, such as `pr-12`, and you can make others:
+
+```sh
+tysoncloud environments list
+tysoncloud environments get pr-12                       # what's in a preview, and its domains
+tysoncloud services list --environment pr-12            # other commands work there too
+tysoncloud github services logs web --environment pr-12
+
+tysoncloud environments create staging --copy-from production --branch web=develop
+tysoncloud projects edit demo --previews-from staging   # what previews start as
+```
+
+Copies, previews included, get their own domains. Their variables are copied too,
+changed to point to their own services and databases, so **previews have the
+secrets of the environment they copy**. Databases and volumes start empty.
+
+In a preview, only variables and the port can be changed, and nothing can be
+added. It follows its pull request: each push deploys it, and closing the pull
+request deletes it.
+
+`promote` deploys an environment's images, commits and ports to production:
+
+```sh
+tysoncloud environments promote staging --dry-run      # see what differs
+tysoncloud environments promote staging                # see it, confirm, and do it
+tysoncloud environments promote staging --only web     # just one service
+```
+
+Nothing in production is deleted, and what's already there keeps its own
+variables, domains and data. The plan names variables that production doesn't
+have, since they aren't copied to services that exist. New services get a new
+domain and a copy of the variables; new databases start empty. Previews can't be
+promoted; merge the pull request instead.
+
+If the API is too old for environments, these commands and `--environment` fail
+without changing anything.
 
 ## Private services
 
@@ -229,6 +273,9 @@ values, and asks before doing anything; scripts need `--yes`.
 - **If a step fails**, it says what was applied and what wasn't. Run it again to
   continue.
 - GitHub services can't be described in the file.
+- **It changes production** unless you pass `--environment`. A custom `domain` can
+  only be used once, so leave it out of a file that you apply to several
+  environments. Files can't be applied to previews.
 
 ### References
 
@@ -273,6 +320,7 @@ Service on Linux. If there isn't one, it goes in
 |---|---|
 | `TYSONCLOUD_TOKEN` | Use this access token instead of the stored login |
 | `TYSONCLOUD_PROJECT` | Project name or ID |
+| `TYSONCLOUD_ENVIRONMENT` | Environment name or ID, instead of production |
 | `TYSONCLOUD_API_URL` | API URL, default `https://tysoncloud-api.tysonjenkins.dev` |
 | `TYSONCLOUD_CLERK_CLIENT_ID`, `TYSONCLOUD_CLERK_URL` | Development only: use a different Clerk application |
 
@@ -284,8 +332,8 @@ source <(tysoncloud completion zsh)   # or bash, fish, powershell
 
 `tysoncloud completion zsh --help` shows how to make it permanent.
 
-Once you're logged in, Tab also completes the names of your projects, services and
-databases, including after `--project`.
+Once you're logged in, Tab also completes the names of your projects, environments,
+services and databases, including after `--project` and `--environment`.
 
 ## Development
 

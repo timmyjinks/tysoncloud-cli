@@ -5,6 +5,15 @@ import "time"
 type Project struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// PreviewBaseID is the environment that pull request previews copy. It's
+	// empty for production, and on an API that predates environments.
+	PreviewBaseID string `json:"preview_base_environment_id,omitempty"`
+}
+
+// ProjectUpdate leaves out what stays the same.
+type ProjectUpdate struct {
+	Name          *string `json:"name,omitempty"`
+	PreviewBaseID *string `json:"preview_base_environment_id,omitempty"`
 }
 
 // Service is a container deployed from an image. Env is only filled in by
@@ -14,6 +23,7 @@ type Project struct {
 type Service struct {
 	ID            string            `json:"id"`
 	ProjectID     string            `json:"project_id"`
+	EnvironmentID string            `json:"environment_id,omitempty"`
 	Name          string            `json:"name"`
 	Image         string            `json:"image"`
 	Port          int               `json:"port"`
@@ -26,12 +36,13 @@ type Service struct {
 }
 
 type ServiceCreate struct {
-	Name   string  `json:"name"`
-	Image  string  `json:"image"`
-	Port   int     `json:"port"`
-	Domain *string `json:"domain"`
-	Env    string  `json:"env"`
-	Public *bool   `json:"public,omitempty"`
+	Name          string  `json:"name"`
+	Image         string  `json:"image"`
+	Port          int     `json:"port"`
+	Domain        *string `json:"domain"`
+	Env           string  `json:"env"`
+	Public        *bool   `json:"public,omitempty"`
+	EnvironmentID string  `json:"environment_id,omitempty"`
 }
 
 // ServiceUpdate replaces the whole service: an empty Env deletes every
@@ -49,11 +60,13 @@ type ServiceUpdate struct {
 type GithubService struct {
 	ID            string            `json:"id"`
 	ProjectID     string            `json:"project_id"`
+	EnvironmentID string            `json:"environment_id,omitempty"`
 	Name          string            `json:"name"`
 	Repo          string            `json:"repo_name"`
 	RepoID        int64             `json:"repo_id"`
 	RootDir       string            `json:"root_dir"`
 	Branch        string            `json:"branch"`
+	CommitSHA     string            `json:"commit_sha,omitempty"`
 	Port          int               `json:"port"`
 	Status        string            `json:"status"`
 	PublicDomain  string            `json:"public_domain"`
@@ -73,6 +86,8 @@ type GithubServiceCreate struct {
 	Branch  string  `json:"branch"`
 	Env     string  `json:"env"`
 	Public  *bool   `json:"public,omitempty"`
+
+	EnvironmentID string `json:"environment_id,omitempty"`
 }
 
 // GithubServiceUpdate replaces env like ServiceUpdate, but a null Domain keeps
@@ -113,6 +128,7 @@ type GithubRepos struct {
 type Database struct {
 	ID             string            `json:"id"`
 	ProjectID      string            `json:"project_id"`
+	EnvironmentID  string            `json:"environment_id,omitempty"`
 	Name           string            `json:"name"`
 	Engine         string            `json:"engine"`
 	Port           int               `json:"port"`
@@ -135,11 +151,12 @@ type DatabaseUsage struct {
 }
 
 // DatabaseSpec is the body for both create and update; the API needs all three
-// fields each time.
+// fields each time. EnvironmentID is only for create.
 type DatabaseSpec struct {
-	Name      string `json:"name"`
-	Engine    string `json:"engine"`
-	StorageGB int    `json:"storage_gb"`
+	Name          string `json:"name"`
+	Engine        string `json:"engine"`
+	StorageGB     int    `json:"storage_gb"`
+	EnvironmentID string `json:"environment_id,omitempty"`
 }
 
 type Volume struct {

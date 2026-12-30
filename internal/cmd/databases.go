@@ -22,21 +22,22 @@ func (a *app) databasesCmd() *cobra.Command {
 	c := group("databases", "Manage databases",
 		a.databasesList(), a.databasesGet(), a.databasesCreate(), a.databasesEdit(), a.databasesDelete(), a.databasesLogs(), a.databasesProxy())
 	c.Aliases = []string{"database", "db"}
+	a.environmentFlag(c)
 	return c
 }
 
 func (a *app) findDatabase(ctx context.Context, ref string) (*api.Client, api.Database, error) {
-	client, project, err := a.inProject(ctx)
+	client, project, err := a.inEnvironment(ctx)
 	if err != nil {
 		return nil, api.Database{}, err
 	}
-	databases, err := client.Databases(ctx, project.ID)
+	databases, err := client.Databases(ctx, project.ID, a.env.ID)
 	if err != nil {
 		return nil, api.Database{}, err
 	}
 	database, err := resolve("database", ref, databases, databaseKey)
 	database.ProjectID = project.ID
-	return client, database, err
+	return client, database, a.notFoundHere(err)
 }
 
 func (a *app) databasesList() *cobra.Command {
@@ -45,11 +46,11 @@ func (a *app) databasesList() *cobra.Command {
 		Short: "List databases",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, project, err := a.inProject(cmd.Context())
+			client, project, err := a.inEnvironment(cmd.Context())
 			if err != nil {
 				return err
 			}
-			databases, err := client.Databases(cmd.Context(), project.ID)
+			databases, err := client.Databases(cmd.Context(), project.ID, a.env.ID)
 			if err != nil {
 				return err
 			}
@@ -152,14 +153,14 @@ func (a *app) databasesCreate() *cobra.Command {
 				return errors.New("--storage must be 1 or more")
 			}
 			ctx := cmd.Context()
-			client, project, err := a.inProject(ctx)
+			client, project, err := a.inEnvironment(ctx)
 			if err != nil {
 				return err
 			}
 			return create(a, "database", args[0],
-				func() ([]api.Database, error) { return client.Databases(ctx, project.ID) }, databaseKey,
+				func() ([]api.Database, error) { return client.Databases(ctx, project.ID, a.env.ID) }, databaseKey,
 				func() error {
-					return client.CreateDatabase(ctx, project.ID, api.DatabaseSpec{Name: args[0], Engine: engine, StorageGB: storage})
+					return client.CreateDatabase(ctx, project.ID, api.DatabaseSpec{Name: args[0], Engine: engine, StorageGB: storage, EnvironmentID: a.env.ID})
 				}, nil)
 		},
 	}
@@ -230,7 +231,7 @@ func (a *app) databasesDelete() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.confirm(yes, fmt.Sprintf("Delete database %q (%s) and all its data?", database.Name, database.ID)); err != nil {
+			if err := a.confirm(yes, fmt.Sprintf("Delete database %q (%s)%s and all its data?", database.Name, database.ID, a.where())); err != nil {
 				return err
 			}
 			if err := client.DeleteDatabase(cmd.Context(), database.ProjectID, database.ID); err != nil {

@@ -15,6 +15,7 @@ func (a *app) volumesCmd() *cobra.Command {
 	c := group("volumes", "Manage the volume attached to a service",
 		a.volumesGet(), a.volumesAttach(), a.volumesDetach())
 	c.Aliases = []string{"volume"}
+	a.environmentFlag(c)
 	return c
 }
 
@@ -99,7 +100,7 @@ func (a *app) volumesDetach() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.confirm(yes, fmt.Sprintf("Detach the volume at %s from service %q and delete its data?", volume.MountPath, service.Name)); err != nil {
+			if err := a.confirm(yes, fmt.Sprintf("Detach the volume at %s from service %q%s and delete its data?", volume.MountPath, service.Name, a.where())); err != nil {
 				return err
 			}
 			if err := client.DetachVolume(ctx, service.ProjectID, service.ID); err != nil {

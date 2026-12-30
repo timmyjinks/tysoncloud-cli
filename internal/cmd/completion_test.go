@@ -36,7 +36,7 @@ func TestCompleteProjects(t *testing.T) {
 		h.completes(noFiles, []string{"shop"}, "projects", sub, "s")
 	}
 	// cobra offers required flags too.
-	h.completes(noFiles, []string{"--name", "demo", "shop"}, "projects", "edit", "")
+	h.completes(noFiles, []string{"--name", "--previews-from", "demo", "shop"}, "projects", "edit", "")
 	h.completes(noFiles, nil, "projects", "use", "demo", "")
 	h.completes(noFiles, nil, "projects", "list", "")
 	h.completes(noFiles, []string{"shop"}, "services", "list", "--project", "s")

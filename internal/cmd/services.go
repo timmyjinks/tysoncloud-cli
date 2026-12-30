@@ -18,23 +18,24 @@ func (a *app) servicesCmd() *cobra.Command {
 	c := group("services", "Manage services deployed from Docker images",
 		a.servicesList(), a.servicesGet(), a.servicesCreate(), a.servicesEdit(), a.servicesDelete(), a.servicesLogs(), a.servicesProxy(), a.servicesSSH())
 	c.Aliases = []string{"service"}
+	a.environmentFlag(c)
 	return c
 }
 
 // findService resolves within the selected project, since the API doesn't check
 // that a service belongs to the project in the URL.
 func (a *app) findService(ctx context.Context, ref string) (*api.Client, api.Service, error) {
-	client, project, err := a.inProject(ctx)
+	client, project, err := a.inEnvironment(ctx)
 	if err != nil {
 		return nil, api.Service{}, err
 	}
-	services, err := client.Services(ctx, project.ID)
+	services, err := client.Services(ctx, project.ID, a.env.ID)
 	if err != nil {
 		return nil, api.Service{}, err
 	}
 	service, err := resolve("service", ref, services, serviceKey)
 	service.ProjectID = project.ID
-	return client, service, err
+	return client, service, a.notFoundHere(err)
 }
 
 func (a *app) servicesList() *cobra.Command {
@@ -43,11 +44,11 @@ func (a *app) servicesList() *cobra.Command {
 		Short: "List services",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, project, err := a.inProject(cmd.Context())
+			client, project, err := a.inEnvironment(cmd.Context())
 			if err != nil {
 				return err
 			}
-			services, err := client.Services(cmd.Context(), project.ID)
+			services, err := client.Services(cmd.Context(), project.ID, a.env.ID)
 			if err != nil {
 				return err
 			}
@@ -129,7 +130,7 @@ func (a *app) servicesCreate() *cobra.Command {
 			}
 
 			ctx := cmd.Context()
-			client, project, err := a.inProject(ctx)
+			client, project, err := a.inEnvironment(ctx)
 			if err != nil {
 				return err
 			}
@@ -139,10 +140,11 @@ func (a *app) servicesCreate() *cobra.Command {
 				}
 			}
 			return create(a, "service", args[0],
-				func() ([]api.Service, error) { return client.Services(ctx, project.ID) }, serviceKey,
+				func() ([]api.Service, error) { return client.Services(ctx, project.ID, a.env.ID) }, serviceKey,
 				func() error {
 					return client.CreateService(ctx, project.ID, api.ServiceCreate{
 						Name: args[0], Image: image, Port: port, Domain: domainPayload(label), Env: envText, Public: wanted,
+						EnvironmentID: a.env.ID,
 					})
 				},
 				func(s api.Service) error {
@@ -275,7 +277,7 @@ func (a *app) servicesDelete() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.confirm(yes, fmt.Sprintf("Delete service %q (%s) and any volume attached to it?", service.Name, service.ID)); err != nil {
+			if err := a.confirm(yes, fmt.Sprintf("Delete service %q (%s)%s and any volume attached to it?", service.Name, service.ID, a.where())); err != nil {
 				return err
 			}
 			if err := client.DeleteService(cmd.Context(), service.ProjectID, service.ID); err != nil {
