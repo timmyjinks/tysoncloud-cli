@@ -14,6 +14,7 @@ import (
 func (a *app) getProjects() *cobra.Command {
 	return &cobra.Command{
 		Use:               "projects [name]",
+		Aliases:           []string{"project"},
 		Short:             "List your projects, or show one",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: a.completeProjects,
@@ -61,9 +62,10 @@ func (a *app) showProject(ctx context.Context, ref string) error {
 
 func (a *app) projectsCreate() *cobra.Command {
 	return &cobra.Command{
-		Use:   "project <name>",
-		Short: "Create a project and print its ID",
-		Args:  cobra.ExactArgs(1),
+		Use:     "project <name>",
+		Aliases: []string{"projects"},
+		Short:   "Create a project and print its ID",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := requireName(args[0]); err != nil {
 				return err
@@ -83,8 +85,9 @@ func (a *app) projectsCreate() *cobra.Command {
 func (a *app) projectsEdit() *cobra.Command {
 	var name, previewsFrom string
 	cmd := &cobra.Command{
-		Use:   "project <name>",
-		Short: "Rename a project, or choose which environment its previews copy",
+		Use:     "project <name>",
+		Aliases: []string{"projects"},
+		Short:   "Rename a project, or choose which environment its previews copy",
 		Long: `Rename a project, or choose which environment its pull request previews copy.
 
 Each open pull request gets its own copy of that environment, with empty
@@ -145,6 +148,7 @@ func (a *app) projectsDelete() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:               "project <name>",
+		Aliases:           []string{"projects"},
 		Short:             "Delete a project and everything in it",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeProjects,
@@ -174,6 +178,7 @@ func (a *app) projectsDelete() *cobra.Command {
 func (a *app) projectsUse() *cobra.Command {
 	return &cobra.Command{
 		Use:               "project <name>",
+		Aliases:           []string{"projects"},
 		Short:             "Set the default project",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeProjects,

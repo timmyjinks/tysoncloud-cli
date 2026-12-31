@@ -119,11 +119,58 @@ func (a *app) findGithubService(ctx context.Context, ref string) (*api.Client, a
 }
 
 func (a *app) getGithubServices() *cobra.Command {
-	cmd := &cobra.Command{Use: "services [name]", Short: "List GitHub services, or show one"}
-	return getCmd(a, cmd, a.completeGithubServices, (*api.Client).GithubServices, api.KindGithub, githubOf,
-		[]string{"NAME", "STATUS", "REPOSITORY", "BRANCH", "PORT", "DOMAIN", "ID"}, func(s api.GithubService) []string {
-			return []string{s.Name, s.Status, s.Repo, s.Branch, strconv.Itoa(s.Port), domainCell(s.PublicDomain, s.Public), s.ID}
-		}, a.showGithubService)
+	var scope scopeFlags
+	var secrets bool
+	cmd := &cobra.Command{
+		Use:     "services [name]",
+		Aliases: []string{"service"},
+		Short:   "List GitHub services, or show one",
+		Args:    cobra.MaximumNArgs(1),
+		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+			if scope.widened() {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+			return a.completeGithubServices(cmd, args, toComplete)
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := scope.check(cmd, args); err != nil {
+				return err
+			}
+			if len(args) == 1 {
+				return a.showGithubService(cmd.Context(), args[0], secrets)
+			}
+			if secrets {
+				return errors.New("--show-secrets needs a name")
+			}
+			headers := []string{"NAME", "STATUS", "REPOSITORY", "BRANCH", "PORT", "DOMAIN", "ID"}
+			if scope.widened() {
+				items, err := a.services(cmd.Context(), scope, api.KindGithub)
+				if err != nil {
+					return err
+				}
+				return table(a, scopedGithubServices(items), scope.columns("PROJECT", "ENVIRONMENT", headers), func(s scopedGithubService) []string {
+					return scope.columns(s.Project, s.Environment, githubCells(s.GithubService))
+				})
+			}
+			client, project, err := a.inEnvironment(cmd.Context())
+			if err != nil {
+				return err
+			}
+			services, err := client.GithubServices(cmd.Context(), project.ID, a.env.ID)
+			if err != nil {
+				return err
+			}
+			return table(a, services, headers, githubCells)
+		},
+	}
+	scope.register(cmd, true)
+	showSecretsFlag(cmd, &secrets)
+	a.environmentFlag(cmd)
+	return cmd
+}
+
+func githubCells(s api.GithubService) []string {
+	return []string{s.Name, s.Status, s.Repo, s.Branch, strconv.Itoa(s.Port), domainCell(s.PublicDomain, s.Public), s.ID}
 }
 
 func (a *app) showGithubService(ctx context.Context, ref string, secrets bool) error {
@@ -163,6 +210,7 @@ func (a *app) githubCreate() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:     "service <name>",
+		Aliases: []string{"services"},
 		Short:   "Build and deploy a repository, and print the new service's ID",
 		Example: "  tysoncloud create github service web --repo me/site --port 3000",
 		Args:    cobra.ExactArgs(1),
@@ -237,6 +285,7 @@ func (a *app) githubCreate() *cobra.Command {
 	domain.register(cmd, false)
 	visible.register(cmd, false)
 	env.register(cmd, false)
+	a.environmentFlag(cmd)
 	return cmd
 }
 
@@ -283,8 +332,9 @@ func (a *app) githubEdit() *cobra.Command {
 		env          envFlags
 	)
 	cmd := &cobra.Command{
-		Use:   "service <name>",
-		Short: "Change a GitHub service; anything you don't mention stays the same",
+		Use:     "service <name>",
+		Aliases: []string{"services"},
+		Short:   "Change a GitHub service; anything you don't mention stays the same",
 		Long: `Change a GitHub service. Anything you don't mention stays the same.
 
 Changing the branch rebuilds the service. The repository and root directory
@@ -385,6 +435,7 @@ can't be changed.`,
 	domain.register(cmd, true)
 	visible.register(cmd, true)
 	env.register(cmd, true)
+	a.environmentFlag(cmd)
 	return cmd
 }
 
@@ -406,8 +457,9 @@ func githubDomain(cmd *cobra.Command, flags domainFlags, current api.GithubServi
 }
 
 func (a *app) githubRedeploy() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:               "service <name>",
+		Aliases:           []string{"services"},
 		Short:             "Rebuild a GitHub service from its branch",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeGithubServices,
@@ -424,12 +476,15 @@ func (a *app) githubRedeploy() *cobra.Command {
 			return nil
 		},
 	}
+	a.environmentFlag(cmd)
+	return cmd
 }
 
 func (a *app) githubDelete() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:               "service <name>",
+		Aliases:           []string{"services"},
 		Short:             "Delete a GitHub service (the repository isn't touched)",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeGithubServices,
@@ -449,14 +504,16 @@ func (a *app) githubDelete() *cobra.Command {
 		},
 	}
 	yesFlag(cmd, &yes)
+	a.environmentFlag(cmd)
 	return cmd
 }
 
 func (a *app) githubLogs() *cobra.Command {
 	var previous bool
 	cmd := &cobra.Command{
-		Use:   "service <name>",
-		Short: "Follow a GitHub service's build or runtime logs",
+		Use:     "service <name>",
+		Aliases: []string{"services"},
+		Short:   "Follow a GitHub service's build or runtime logs",
 		Long: logsHelp + `
 
 Shows the build while one is running, otherwise the running app. When a build
@@ -478,5 +535,6 @@ finishes, run the command again to follow the app.`,
 		},
 	}
 	previousFlag(cmd, &previous)
+	a.environmentFlag(cmd)
 	return cmd
 }

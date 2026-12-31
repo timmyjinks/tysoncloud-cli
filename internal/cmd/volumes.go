@@ -12,8 +12,9 @@ import (
 )
 
 func (a *app) volumesGet() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:               "volume <service>",
+		Aliases:           []string{"volumes"},
 		Short:             "Show a service's volume",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeServices,
@@ -34,6 +35,8 @@ func (a *app) volumesGet() *cobra.Command {
 				[2]string{"Mount path", volume.MountPath}, [2]string{"Storage", gigabytes(volume.StorageGB)})
 		},
 	}
+	a.environmentFlag(cmd)
+	return cmd
 }
 
 func (a *app) volumesAttach() *cobra.Command {
@@ -41,6 +44,7 @@ func (a *app) volumesAttach() *cobra.Command {
 	var storage int
 	cmd := &cobra.Command{
 		Use:               "volume <service>",
+		Aliases:           []string{"volumes"},
 		Short:             "Create a volume and attach it to a service",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeServices,
@@ -72,6 +76,7 @@ func (a *app) volumesAttach() *cobra.Command {
 	cmd.Flags().IntVar(&storage, "storage", 0, "storage in GB")
 	_ = cmd.MarkFlagRequired("mount-path")
 	_ = cmd.MarkFlagRequired("storage")
+	a.environmentFlag(cmd)
 	return cmd
 }
 
@@ -79,6 +84,7 @@ func (a *app) volumesDetach() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:               "volume <service>",
+		Aliases:           []string{"volumes"},
 		Short:             "Detach a service's volume and delete its data",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeServices,
@@ -103,5 +109,6 @@ func (a *app) volumesDetach() *cobra.Command {
 		},
 	}
 	yesFlag(cmd, &yes)
+	a.environmentFlag(cmd)
 	return cmd
 }

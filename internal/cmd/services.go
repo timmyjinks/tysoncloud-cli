@@ -31,11 +31,58 @@ func (a *app) findService(ctx context.Context, ref string) (*api.Client, api.Ser
 }
 
 func (a *app) getServices() *cobra.Command {
-	cmd := &cobra.Command{Use: "services [name]", Short: "List services, or show one"}
-	return getCmd(a, cmd, a.completeServices, (*api.Client).Services, api.KindDocker, dockerOf,
-		[]string{"NAME", "STATUS", "IMAGE", "PORT", "DOMAIN", "ID"}, func(s api.Service) []string {
-			return []string{s.Name, s.Status, s.Image, strconv.Itoa(s.Port), domainCell(s.PublicDomain, s.Public), s.ID}
-		}, a.showService)
+	var scope scopeFlags
+	var secrets bool
+	cmd := &cobra.Command{
+		Use:     "services [name]",
+		Aliases: []string{"service"},
+		Short:   "List services, or show one",
+		Args:    cobra.MaximumNArgs(1),
+		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+			if scope.widened() {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+			return a.completeServices(cmd, args, toComplete)
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := scope.check(cmd, args); err != nil {
+				return err
+			}
+			if len(args) == 1 {
+				return a.showService(cmd.Context(), args[0], secrets)
+			}
+			if secrets {
+				return errors.New("--show-secrets needs a name")
+			}
+			headers := []string{"NAME", "STATUS", "IMAGE", "PORT", "DOMAIN", "ID"}
+			if scope.widened() {
+				items, err := a.services(cmd.Context(), scope, api.KindDocker)
+				if err != nil {
+					return err
+				}
+				return table(a, scopedServices(items), scope.columns("PROJECT", "ENVIRONMENT", headers), func(s scopedService) []string {
+					return scope.columns(s.Project, s.Environment, serviceCells(s.Service))
+				})
+			}
+			client, project, err := a.inEnvironment(cmd.Context())
+			if err != nil {
+				return err
+			}
+			services, err := client.Services(cmd.Context(), project.ID, a.env.ID)
+			if err != nil {
+				return err
+			}
+			return table(a, services, headers, serviceCells)
+		},
+	}
+	scope.register(cmd, true)
+	showSecretsFlag(cmd, &secrets)
+	a.environmentFlag(cmd)
+	return cmd
+}
+
+func serviceCells(s api.Service) []string {
+	return []string{s.Name, s.Status, s.Image, strconv.Itoa(s.Port), domainCell(s.PublicDomain, s.Public), s.ID}
 }
 
 func (a *app) showService(ctx context.Context, ref string, secrets bool) error {
@@ -73,6 +120,7 @@ func (a *app) servicesCreate() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:     "service <name>",
+		Aliases: []string{"services"},
 		Short:   "Create a service and print its ID",
 		Example: "  tysoncloud create service web --image nginx:latest --port 80 --env LOG_LEVEL=info\n  tysoncloud create service cache --image redis:8 --port 6379 --private",
 		Args:    cobra.ExactArgs(1),
@@ -130,6 +178,7 @@ func (a *app) servicesCreate() *cobra.Command {
 	domain.register(cmd, false)
 	visible.register(cmd, false)
 	env.register(cmd, false)
+	a.environmentFlag(cmd)
 	return cmd
 }
 
@@ -143,6 +192,7 @@ func (a *app) servicesEdit() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:               "service <name>",
+		Aliases:           []string{"services"},
 		Short:             "Change a service; anything you don't mention stays the same",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeServices,
@@ -230,6 +280,7 @@ func (a *app) servicesEdit() *cobra.Command {
 	domain.register(cmd, true)
 	visible.register(cmd, true)
 	env.register(cmd, true)
+	a.environmentFlag(cmd)
 	return cmd
 }
 
@@ -237,6 +288,7 @@ func (a *app) servicesDelete() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:               "service <name>",
+		Aliases:           []string{"services"},
 		Short:             "Delete a service and its volume",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeServices,
@@ -256,6 +308,7 @@ func (a *app) servicesDelete() *cobra.Command {
 		},
 	}
 	yesFlag(cmd, &yes)
+	a.environmentFlag(cmd)
 	return cmd
 }
 
@@ -263,6 +316,7 @@ func (a *app) servicesLogs() *cobra.Command {
 	var previous bool
 	cmd := &cobra.Command{
 		Use:               "service <name>",
+		Aliases:           []string{"services"},
 		Short:             "Follow a service's logs",
 		Long:              logsHelp,
 		Args:              cobra.ExactArgs(1),
@@ -282,5 +336,6 @@ func (a *app) servicesLogs() *cobra.Command {
 		},
 	}
 	previousFlag(cmd, &previous)
+	a.environmentFlag(cmd)
 	return cmd
 }

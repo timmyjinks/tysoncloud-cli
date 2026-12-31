@@ -78,10 +78,11 @@ func environmentKind(e api.Environment) string {
 }
 
 func (a *app) getEnvironments() *cobra.Command {
-	var s scope
+	var scope scopeFlags
 	cmd := &cobra.Command{
-		Use:   "environments [name]",
-		Short: "List environments and pull request previews, or show what's in one",
+		Use:     "environments [name]",
+		Aliases: []string{"environment"},
+		Short:   "List environments and pull request previews, or show what's in one",
 		Long: `List a project's environments, or show one with its services, their domains and
 its databases.
 
@@ -93,111 +94,64 @@ create, copy and promote to production.
 Other commands work on production unless you pass --environment.`,
 		Example: "  tysoncloud get environments\n  tysoncloud get environment pr-12",
 		Args:    cobra.MaximumNArgs(1),
+		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+			if scope.widened() {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+			return a.completeEnvironments(cmd, args, toComplete)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := s.check(cmd, args); err != nil {
+			if err := scope.check(cmd, args); err != nil {
 				return err
 			}
 			if len(args) == 1 {
 				return a.showEnvironment(cmd.Context(), args[0])
 			}
-			return a.listEnvironments(cmd.Context(), s)
+			if scope.allProjects {
+				return a.listAllEnvironments(cmd.Context())
+			}
+			return a.listEnvironments(cmd.Context())
 		},
 	}
-	cmd.ValidArgsFunction = s.unlessWidened(a.completeEnvironments)
-	s.projectsFlag(cmd)
+	scope.register(cmd, false)
 	return cmd
 }
 
-func (a *app) listEnvironments(ctx context.Context, s scope) error {
-	var items []scoped[api.Environment]
-	if s.allProjects {
-		client, err := a.client()
-		if err != nil {
-			return err
-		}
-		environments, err := client.AllEnvironments(ctx)
-		if err != nil {
-			return err
-		}
-		for _, e := range environments {
-			// An environment is the item here, so only the project is added.
-			items = append(items, scoped[api.Environment]{item: e.Environment, project: e.ProjectName})
-		}
-	} else {
-		client, project, err := a.inProject(ctx)
-		if err != nil {
-			return err
-		}
-		environments, err := client.Environments(ctx, project.ID)
-		if err != nil {
-			return err
-		}
-		for _, e := range environments {
-			items = append(items, scoped[api.Environment]{item: e})
-		}
+type scopedEnvironment struct {
+	api.Environment
+	Project string `json:"project"`
+}
+
+func (a *app) listEnvironments(ctx context.Context) error {
+	client, project, err := a.inProject(ctx)
+	if err != nil {
+		return err
 	}
-	return scopedTable(a, s, items, []string{"NAME", "KIND", "RESOURCES", "ID"}, func(e api.Environment) []string {
+	environments, err := client.Environments(ctx, project.ID)
+	if err != nil {
+		return err
+	}
+	return table(a, environments, []string{"NAME", "KIND", "RESOURCES", "ID"}, func(e api.Environment) []string {
 		return []string{e.Name, environmentKind(e), strconv.Itoa(e.Resources), e.ID}
 	})
 }
 
-// contents is what's in an environment.
-type contents struct {
-	Services       []api.Service       `json:"services"`
-	GithubServices []api.GithubService `json:"github_services"`
-	Databases      []api.Database      `json:"databases"`
-}
-
-func readContents(ctx context.Context, client *api.Client, project, environment string) (c contents, err error) {
-	if c.Services, err = client.Services(ctx, project, environment); err != nil {
-		return c, err
+func (a *app) listAllEnvironments(ctx context.Context) error {
+	client, err := a.client()
+	if err != nil {
+		return err
 	}
-	if c.GithubServices, err = client.GithubServices(ctx, project, environment); err != nil {
-		return c, err
+	found, err := client.AllEnvironments(ctx)
+	if err != nil {
+		return err
 	}
-	c.Databases, err = client.Databases(ctx, project, environment)
-	return c, err
-}
-
-var contentHeaders = []string{"NAME", "TYPE", "STATUS", "DOMAIN", "ID"}
-
-func (c contents) rows() [][]string {
-	var rows [][]string
-	for _, s := range c.Services {
-		rows = append(rows, dockerRow(s))
+	environments := []scopedEnvironment{}
+	for _, e := range found {
+		environments = append(environments, scopedEnvironment{e.Environment, e.ProjectName})
 	}
-	for _, s := range c.GithubServices {
-		rows = append(rows, githubRow(s))
-	}
-	for _, d := range c.Databases {
-		rows = append(rows, databaseRow(d))
-	}
-	return rows
-}
-
-func dockerRow(s api.Service) []string {
-	return []string{s.Name, "service", s.Status, domainCell(s.PublicDomain, s.Public), s.ID}
-}
-
-func githubRow(s api.GithubService) []string {
-	return []string{s.Name, "GitHub service", s.Status, domainCell(s.PublicDomain, s.Public), s.ID}
-}
-
-func databaseRow(d api.Database) []string {
-	return []string{d.Name, "database", d.Status, "", d.ID}
-}
-
-// itemRow is nil for a kind this version doesn't know.
-func itemRow(i api.ServiceItem) []string {
-	switch i.Kind {
-	case api.KindDocker:
-		return dockerRow(i.Docker)
-	case api.KindGithub:
-		return githubRow(i.Github)
-	case api.KindDatabase:
-		return databaseRow(i.Database)
-	}
-	return nil
+	return table(a, environments, []string{"PROJECT", "NAME", "KIND", "RESOURCES", "ID"}, func(e scopedEnvironment) []string {
+		return []string{e.Project, e.Name, environmentKind(e.Environment), strconv.Itoa(e.Resources), e.ID}
+	})
 }
 
 func (a *app) showEnvironment(ctx context.Context, ref string) error {
@@ -209,7 +163,15 @@ func (a *app) showEnvironment(ctx context.Context, ref string) error {
 	if err != nil {
 		return err
 	}
-	in, err := readContents(ctx, client, project.ID, environment.ID)
+	services, err := client.Services(ctx, project.ID, environment.ID)
+	if err != nil {
+		return err
+	}
+	github, err := client.GithubServices(ctx, project.ID, environment.ID)
+	if err != nil {
+		return err
+	}
+	databases, err := client.Databases(ctx, project.ID, environment.ID)
 	if err != nil {
 		return err
 	}
@@ -217,8 +179,10 @@ func (a *app) showEnvironment(ctx context.Context, ref string) error {
 	if a.json {
 		return output.JSON(a.out, struct {
 			api.Environment
-			contents
-		}{environment, in})
+			Services       []api.Service       `json:"services"`
+			GithubServices []api.GithubService `json:"github_services"`
+			Databases      []api.Database      `json:"databases"`
+		}{environment, services, github, databases})
 	}
 	fields := [][2]string{{"Name", environment.Name}, {"ID", environment.ID}, {"Kind", environmentKind(environment)}}
 	if environment.IsPreview() {
@@ -227,20 +191,30 @@ func (a *app) showEnvironment(ctx context.Context, ref string) error {
 	if err := output.Fields(a.out, fields...); err != nil {
 		return err
 	}
-	rows := in.rows()
+	var rows [][]string
+	for _, s := range services {
+		rows = append(rows, []string{s.Name, "service", s.Status, domainCell(s.PublicDomain, s.Public), s.ID})
+	}
+	for _, s := range github {
+		rows = append(rows, []string{s.Name, "GitHub service", s.Status, domainCell(s.PublicDomain, s.Public), s.ID})
+	}
+	for _, d := range databases {
+		rows = append(rows, []string{d.Name, "database", d.Status, "", d.ID})
+	}
 	if len(rows) == 0 {
 		return nil
 	}
 	fmt.Fprintln(a.out)
-	return output.Table(a.out, contentHeaders, rows)
+	return output.Table(a.out, []string{"NAME", "TYPE", "STATUS", "DOMAIN", "ID"}, rows)
 }
 
 func (a *app) environmentsCreate() *cobra.Command {
 	var copyFrom string
 	var branches []string
 	cmd := &cobra.Command{
-		Use:   "environment <name>",
-		Short: "Create an environment and print its ID",
+		Use:     "environment <name>",
+		Aliases: []string{"environments"},
+		Short:   "Create an environment and print its ID",
 		Long: `Create an environment, empty or as a copy of another one.
 
 A copy gets the same services with new domains, and the same variables, changed
@@ -324,6 +298,7 @@ func (a *app) environmentsEdit() *cobra.Command {
 	var name string
 	cmd := &cobra.Command{
 		Use:               "environment <name>",
+		Aliases:           []string{"environments"},
 		Short:             "Rename an environment; its domains stay the same",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeEnvironments,
@@ -354,8 +329,9 @@ func (a *app) environmentsEdit() *cobra.Command {
 func (a *app) environmentsDelete() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:   "environment <name>",
-		Short: "Delete an environment and everything in it",
+		Use:     "environment <name>",
+		Aliases: []string{"environments"},
+		Short:   "Delete an environment and everything in it",
 		Long: `Delete an environment with its services, databases, volumes and their data.
 
 Production can only be deleted with its project. A preview comes back with the
@@ -397,8 +373,9 @@ func (a *app) environmentsPromote() *cobra.Command {
 	var only []string
 	var yes, dryRun bool
 	cmd := &cobra.Command{
-		Use:   "environment <name>",
-		Short: "Deploy what's in an environment to production",
+		Use:     "environment <name>",
+		Aliases: []string{"environments"},
+		Short:   "Deploy what's in an environment to production",
 		Long: `Compare an environment with production, and deploy the differences there.
 
 Things are matched by type and name. You see the plan before anything happens,

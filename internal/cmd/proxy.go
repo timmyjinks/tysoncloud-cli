@@ -30,8 +30,9 @@ type proxyTarget struct {
 
 func (a *app) databasesProxy() *cobra.Command {
 	return a.proxyCmd(&cobra.Command{
-		Use:   "database <name>",
-		Short: "Reach a database from this computer",
+		Use:     "database <name>",
+		Aliases: []string{"databases", "db"},
+		Short:   "Reach a database from this computer",
 		Long: `Open a port on this computer that leads to a database, until you press Ctrl-C.
 Any Postgres client can use it. Only programs on this computer can connect, and
 they still need the database's username and password, which
@@ -71,6 +72,7 @@ const serviceProxyPort = "local port, or 0 for any free one (default the service
 func (a *app) servicesProxy() *cobra.Command {
 	return a.proxyCmd(&cobra.Command{
 		Use:     "service <name>",
+		Aliases: []string{"services"},
 		Short:   "Reach a service's port from this computer",
 		Long:    serviceProxyHelp,
 		Example: "  tysoncloud proxy service web\n  tysoncloud proxy service web --port 9000",
@@ -90,6 +92,7 @@ func (a *app) servicesProxy() *cobra.Command {
 func (a *app) githubProxy() *cobra.Command {
 	return a.proxyCmd(&cobra.Command{
 		Use:     "service <name>",
+		Aliases: []string{"services"},
 		Short:   "Reach a GitHub service's port from this computer",
 		Long:    serviceProxyHelp,
 		Example: "  tysoncloud proxy github service web\n  tysoncloud proxy github service web --port 9000",
@@ -148,6 +151,7 @@ func (a *app) proxyCmd(cmd *cobra.Command, portHelp string, find func(ctx contex
 		return a.serveProxy(cmd.Context(), target, ln)
 	}
 	cmd.Flags().IntVar(&port, "port", 0, portHelp)
+	a.environmentFlag(cmd)
 	return cmd
 }
 

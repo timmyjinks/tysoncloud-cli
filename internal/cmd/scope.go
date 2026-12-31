@@ -1,10 +1,8 @@
 package cmd
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -15,23 +13,21 @@ import (
 	"github.com/timmyjinks/tysoncloud-cli/internal/output"
 )
 
-// scope is what -A and -E widen a command to.
-type scope struct{ allProjects, allEnvironments bool }
+// scopeFlags are -A and -E, which widen a command to more than one place.
+type scopeFlags struct{ allProjects, allEnvironments bool }
 
-func (s *scope) projectsFlag(cmd *cobra.Command) {
+func (s *scopeFlags) register(cmd *cobra.Command, environments bool) {
 	cmd.Flags().BoolVarP(&s.allProjects, "all-projects", "A", false, "show every project")
+	if environments {
+		cmd.Flags().BoolVarP(&s.allEnvironments, "all-environments", "E", false, "show every environment, previews included")
+	}
 }
 
-func (s *scope) flags(cmd *cobra.Command) {
-	s.projectsFlag(cmd)
-	cmd.Flags().BoolVarP(&s.allEnvironments, "all-environments", "E", false, "show every environment, previews included")
-}
-
-func (s scope) widened() bool { return s.allProjects || s.allEnvironments }
+func (s scopeFlags) widened() bool { return s.allProjects || s.allEnvironments }
 
 // check rejects arguments that contradict each other, before anything is sent.
 // -A and -E do override the environment variables and the default project.
-func (s scope) check(cmd *cobra.Command, args []string) error {
+func (s scopeFlags) check(cmd *cobra.Command, args []string) error {
 	changed := cmd.Flags().Changed
 	switch {
 	case s.widened() && len(args) > 0:
@@ -44,18 +40,8 @@ func (s scope) check(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// unlessWidened suggests no names once -A or -E rules them out.
-func (s *scope) unlessWidened(complete cobra.CompletionFunc) cobra.CompletionFunc {
-	return func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-		if s.widened() {
-			return nil, cobra.ShellCompDirectiveNoFileComp
-		}
-		return complete(cmd, args, toComplete)
-	}
-}
-
 // columns puts the ones that -A and -E add in front of cells.
-func (s scope) columns(project, environment string, cells []string) []string {
+func (s scopeFlags) columns(project, environment string, cells []string) []string {
 	var out []string
 	if s.allProjects {
 		out = append(out, project)
@@ -69,12 +55,12 @@ func (s scope) columns(project, environment string, cells []string) []string {
 // services reads the services in the scope with one request, in the API's order.
 // Naming a project by anything but its ID takes another one. With -A, kind leaves
 // out the other kinds unless it's empty.
-func (a *app) services(ctx context.Context, s scope, kind string) ([]api.ServiceItem, error) {
+func (a *app) services(ctx context.Context, scope scopeFlags, kind string) ([]api.ServiceItem, error) {
 	environment := ""
-	if !s.allEnvironments {
+	if !scope.allEnvironments {
 		environment = cmp.Or(a.environmentRef(), "production")
 	}
-	if !s.allProjects {
+	if !scope.allProjects {
 		return a.projectServices(ctx, environment)
 	}
 	client, err := a.client()
@@ -82,7 +68,7 @@ func (a *app) services(ctx context.Context, s scope, kind string) ([]api.Service
 		return nil, err
 	}
 	items, err := client.AllServices(ctx, kind, environment)
-	if err != nil || len(items) > 0 || a.environmentRef() == "" || s.allEnvironments {
+	if err != nil || len(items) > 0 || a.environmentRef() == "" || scope.allEnvironments {
 		return items, err
 	}
 	// Nothing in that environment, unless no project has it.
@@ -101,7 +87,7 @@ func (a *app) services(ctx context.Context, s scope, kind string) ([]api.Service
 var idFormat = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
 func (a *app) projectServices(ctx context.Context, environment string) ([]api.ServiceItem, error) {
-	ref, hint, err := projectRef(a.project)
+	ref, hint, err := a.projectRef()
 	if err != nil {
 		return nil, err
 	}
@@ -144,163 +130,113 @@ func (a *app) projectServices(ctx context.Context, environment string) ([]api.Se
 	return nil, err
 }
 
-// scoped is an item and where it was found.
-type scoped[T any] struct {
-	item                 T
-	project, environment string
+type scopedService struct {
+	api.Service
+	Project     string `json:"project"`
+	Environment string `json:"environment"`
 }
 
-// MarshalJSON adds the names of the project and environment to the item's own
-// fields.
-func (s scoped[T]) MarshalJSON() ([]byte, error) {
-	item, err := encode(s.item)
-	if err != nil {
-		return nil, err
-	}
-	where, err := encode(struct {
-		Project     string `json:"project"`
-		Environment string `json:"environment,omitempty"`
-	}{s.project, s.environment})
-	if err != nil {
-		return nil, err
-	}
-	// Join the two objects, which keeps the fields in their order.
-	item = append(bytes.TrimSuffix(item, []byte("}")), ',')
-	return append(item, where[1:]...), nil
+type scopedGithubService struct {
+	api.GithubService
+	Project     string `json:"project"`
+	Environment string `json:"environment"`
 }
 
-// encode is json.Marshal without HTML escaping, like output.JSON.
-func encode(v any) ([]byte, error) {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	err := enc.Encode(v)
-	return bytes.TrimSpace(b.Bytes()), err
+type scopedDatabase struct {
+	api.Database
+	Project     string `json:"project"`
+	Environment string `json:"environment"`
 }
 
-// scopedItems takes the services of one kind out of items.
-func scopedItems[T any](items []api.ServiceItem, kind string, of func(api.ServiceItem) T) []scoped[T] {
-	var out []scoped[T]
+func scopedServices(items []api.ServiceItem) []scopedService {
+	services := []scopedService{}
 	for _, item := range items {
-		if item.Kind == kind {
-			out = append(out, scoped[T]{of(item), item.ProjectName, item.EnvironmentName})
+		if item.Kind == api.KindDocker {
+			services = append(services, scopedService{item.Service(), item.ProjectName, item.EnvironmentName})
 		}
 	}
-	return out
+	return services
 }
 
-func dockerOf(i api.ServiceItem) api.Service       { return i.Docker }
-func githubOf(i api.ServiceItem) api.GithubService { return i.Github }
-func databaseOf(i api.ServiceItem) api.Database    { return i.Database }
-
-// asJSON is what --json prints: the items as they are, with where they were
-// found added if the scope is wider than one place.
-func asJSON[T any](s scope, items []scoped[T]) any {
-	if s.widened() {
-		return append([]scoped[T]{}, items...)
+func scopedGithubServices(items []api.ServiceItem) []scopedGithubService {
+	services := []scopedGithubService{}
+	for _, item := range items {
+		if item.Kind == api.KindGithub {
+			services = append(services, scopedGithubService{item.GithubService(), item.ProjectName, item.EnvironmentName})
+		}
 	}
-	plain := make([]T, len(items))
-	for i, item := range items {
-		plain[i] = item.item
-	}
-	return plain
+	return services
 }
 
-// scopedTable is table with the columns or fields that the scope adds.
-func scopedTable[T any](a *app, s scope, items []scoped[T], headers []string, row func(T) []string) error {
-	if a.json {
-		return output.JSON(a.out, asJSON(s, items))
+func scopedDatabases(items []api.ServiceItem) []scopedDatabase {
+	databases := []scopedDatabase{}
+	for _, item := range items {
+		if item.Kind == api.KindDatabase {
+			databases = append(databases, scopedDatabase{item.Database(), item.ProjectName, item.EnvironmentName})
+		}
 	}
-	rows := make([][]string, len(items))
-	for i, item := range items {
-		rows[i] = s.columns(item.project, item.environment, row(item.item))
-	}
-	return output.Table(a.out, s.columns("PROJECT", "ENVIRONMENT", headers), rows)
-}
-
-// getCmd completes cmd, which lists one kind of thing in the scope, or shows the
-// one named. A single environment is listed with list, which every version of the
-// kind has, and anything wider together with the other kinds.
-func getCmd[T any](a *app, cmd *cobra.Command, complete cobra.CompletionFunc,
-	list func(c *api.Client, ctx context.Context, project, environment string) ([]T, error), kind string, of func(api.ServiceItem) T,
-	headers []string, row func(T) []string,
-	show func(ctx context.Context, ref string, secrets bool) error,
-) *cobra.Command {
-	var s scope
-	var secrets bool
-	cmd.Args = cobra.MaximumNArgs(1)
-	cmd.ValidArgsFunction = s.unlessWidened(complete)
-	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		if err := s.check(cmd, args); err != nil {
-			return err
-		}
-		if len(args) == 1 {
-			return show(cmd.Context(), args[0], secrets)
-		}
-		if secrets {
-			return errors.New("--show-secrets needs a name")
-		}
-		if s.widened() {
-			items, err := a.services(cmd.Context(), s, kind)
-			if err != nil {
-				return err
-			}
-			return scopedTable(a, s, scopedItems(items, kind, of), headers, row)
-		}
-		client, project, err := a.inEnvironment(cmd.Context())
-		if err != nil {
-			return err
-		}
-		found, err := list(client, cmd.Context(), project.ID, a.env.ID)
-		if err != nil {
-			return err
-		}
-		items := make([]scoped[T], len(found))
-		for i, item := range found {
-			items[i].item = item
-		}
-		return scopedTable(a, s, items, headers, row)
-	}
-	s.flags(cmd)
-	showSecretsFlag(cmd, &secrets)
-	return cmd
+	return databases
 }
 
 func (a *app) getAll() *cobra.Command {
-	var s scope
+	var scope scopeFlags
 	cmd := &cobra.Command{
 		Use:   "all",
 		Short: "List services, GitHub services and databases together",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := s.check(cmd, args); err != nil {
+			if err := scope.check(cmd, args); err != nil {
 				return err
 			}
-			items, err := a.services(cmd.Context(), s, "")
+			items, err := a.services(cmd.Context(), scope, "")
 			if err != nil {
 				return err
 			}
-
-			if a.json {
+			if a.json && scope.widened() {
 				return output.JSON(a.out, struct {
-					Services       any `json:"services"`
-					GithubServices any `json:"github_services"`
-					Databases      any `json:"databases"`
-				}{
-					asJSON(s, scopedItems(items, api.KindDocker, dockerOf)),
-					asJSON(s, scopedItems(items, api.KindGithub, githubOf)),
-					asJSON(s, scopedItems(items, api.KindDatabase, databaseOf)),
-				})
+					Services       []scopedService       `json:"services"`
+					GithubServices []scopedGithubService `json:"github_services"`
+					Databases      []scopedDatabase      `json:"databases"`
+				}{scopedServices(items), scopedGithubServices(items), scopedDatabases(items)})
 			}
+			if a.json {
+				services, github, databases := []api.Service{}, []api.GithubService{}, []api.Database{}
+				for _, item := range items {
+					switch item.Kind {
+					case api.KindDocker:
+						services = append(services, item.Service())
+					case api.KindGithub:
+						github = append(github, item.GithubService())
+					case api.KindDatabase:
+						databases = append(databases, item.Database())
+					}
+				}
+				return output.JSON(a.out, struct {
+					Services       []api.Service       `json:"services"`
+					GithubServices []api.GithubService `json:"github_services"`
+					Databases      []api.Database      `json:"databases"`
+				}{services, github, databases})
+			}
+
 			var rows [][]string
 			for _, item := range items {
-				if row := itemRow(item); row != nil {
-					rows = append(rows, s.columns(item.ProjectName, item.EnvironmentName, row))
+				kind, domain := "", domainCell(item.PublicDomain, item.Public)
+				switch item.Kind {
+				case api.KindDocker:
+					kind = "service"
+				case api.KindGithub:
+					kind = "GitHub service"
+				case api.KindDatabase:
+					kind, domain = "database", ""
+				default: // newer than this version
+					continue
 				}
+				rows = append(rows, scope.columns(item.ProjectName, item.EnvironmentName, []string{item.Name, kind, item.Status, domain, item.ID}))
 			}
-			return output.Table(a.out, s.columns("PROJECT", "ENVIRONMENT", contentHeaders), rows)
+			return output.Table(a.out, scope.columns("PROJECT", "ENVIRONMENT", []string{"NAME", "TYPE", "STATUS", "DOMAIN", "ID"}), rows)
 		},
 	}
-	s.flags(cmd)
+	scope.register(cmd, true)
+	a.environmentFlag(cmd)
 	return cmd
 }

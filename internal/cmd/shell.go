@@ -26,8 +26,9 @@ func (e exitError) Error() string { return fmt.Sprintf("exit code %d", int(e)) }
 type shellFunc func(ctx context.Context, opts api.ShellOptions) (int, error)
 
 func shellCmd(parent string, open func(ctx context.Context, ref string) (shellFunc, error), a *app) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:     "service <name> [-- command...]",
+		Aliases: []string{"services"},
 		Short:   "Open a shell in a service's container",
 		Long:    shellHelp,
 		Example: fmt.Sprintf("  tysoncloud %[1]s web\n  tysoncloud %[1]s web -- ls -la /data", parent),
@@ -52,6 +53,8 @@ func shellCmd(parent string, open func(ctx context.Context, ref string) (shellFu
 			return nil
 		},
 	}
+	a.environmentFlag(cmd)
+	return cmd
 }
 
 func (a *app) servicesSSH() *cobra.Command {

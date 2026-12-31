@@ -190,7 +190,7 @@ func (a *app) inProject(ctx context.Context) (*api.Client, api.Project, error) {
 }
 
 func (a *app) selectedProject(ctx context.Context, client *api.Client) (api.Project, error) {
-	ref, hint, err := projectRef(a.project)
+	ref, hint, err := a.projectRef()
 	if err != nil {
 		return api.Project{}, err
 	}
@@ -201,10 +201,10 @@ func (a *app) selectedProject(ctx context.Context, client *api.Client) (api.Proj
 	return resolveProject(ref, hint, projects)
 }
 
-// projectRef is the project asked for with flag, or else the selected one. hint
+// projectRef is the project asked for with --project, or else the selected one. hint
 // ends the error for one that doesn't exist.
-func projectRef(flag string) (ref, hint string, err error) {
-	if ref = cmp.Or(flag, os.Getenv(config.EnvProject)); ref != "" {
+func (a *app) projectRef() (ref, hint string, err error) {
+	if ref = cmp.Or(a.project, os.Getenv(config.EnvProject)); ref != "" {
 		return ref, "", nil
 	}
 	settings, err := config.LoadSettings()

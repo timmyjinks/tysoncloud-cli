@@ -2,10 +2,10 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 // The kinds of services.
@@ -15,39 +15,64 @@ const (
 	KindDatabase = "database"
 )
 
-// ServiceItem is a service of any kind and where it is. Only the field for its
-// Kind is set.
+// ServiceItem is a service of any kind and where it is. The fields that only one
+// kind has are empty for the others.
 type ServiceItem struct {
-	Kind            string
-	ProjectName     string
-	EnvironmentID   string
-	EnvironmentName string
+	Kind            string            `json:"kind"`
+	ProjectName     string            `json:"project_name"`
+	EnvironmentName string            `json:"environment_name"`
+	ID              string            `json:"id"`
+	ProjectID       string            `json:"project_id"`
+	EnvironmentID   string            `json:"environment_id"`
+	Name            string            `json:"name"`
+	Port            int               `json:"port"`
+	Status          string            `json:"status"`
+	PublicDomain    string            `json:"public_domain"`
+	Public          *bool             `json:"public"`
+	PrivateDomain   string            `json:"private_domain"`
+	Env             map[string]string `json:"env"`
+	CreatedAt       time.Time         `json:"created_at"`
 
-	Docker   Service
-	Github   GithubService
-	Database Database
+	Image string `json:"image"`
+
+	Repo      string `json:"repo_name"`
+	RepoID    int64  `json:"repo_id"`
+	RootDir   string `json:"root_dir"`
+	Branch    string `json:"branch"`
+	CommitSHA string `json:"commit_sha"`
+
+	Engine         string `json:"engine"`
+	StorageGB      int    `json:"storage"`
+	InternalDomain string `json:"internal_domain"`
+	StatusReason   string `json:"status_reason"`
 }
 
-func (i *ServiceItem) UnmarshalJSON(data []byte) error {
-	var place struct {
-		Kind            string `json:"kind"`
-		ProjectName     string `json:"project_name"`
-		EnvironmentID   string `json:"environment_id"`
-		EnvironmentName string `json:"environment_name"`
+func (i ServiceItem) Service() Service {
+	return Service{
+		ID: i.ID, ProjectID: i.ProjectID, EnvironmentID: i.EnvironmentID, Name: i.Name, Image: i.Image, Port: i.Port,
+		Status: i.Status, PublicDomain: i.PublicDomain, Public: i.Public, PrivateDomain: i.PrivateDomain, Env: i.Env,
+		CreatedAt: i.CreatedAt,
 	}
-	if err := json.Unmarshal(data, &place); err != nil {
-		return err
+}
+
+func (i ServiceItem) GithubService() GithubService {
+	return GithubService{
+		ID: i.ID, ProjectID: i.ProjectID, EnvironmentID: i.EnvironmentID, Name: i.Name, Repo: i.Repo, RepoID: i.RepoID,
+		RootDir: i.RootDir, Branch: i.Branch, CommitSHA: i.CommitSHA, Port: i.Port, Status: i.Status,
+		PublicDomain: i.PublicDomain, Public: i.Public, PrivateDomain: i.PrivateDomain, Env: i.Env, CreatedAt: i.CreatedAt,
 	}
-	*i = ServiceItem{Kind: place.Kind, ProjectName: place.ProjectName, EnvironmentID: place.EnvironmentID, EnvironmentName: place.EnvironmentName}
-	switch i.Kind {
-	case KindDocker:
-		return json.Unmarshal(data, &i.Docker)
-	case KindGithub:
-		return json.Unmarshal(data, &i.Github)
-	case KindDatabase:
-		return json.Unmarshal(data, &i.Database)
+}
+
+func (i ServiceItem) Database() Database {
+	return Database{
+		ID: i.ID, ProjectID: i.ProjectID, EnvironmentID: i.EnvironmentID, Name: i.Name, Engine: i.Engine, Port: i.Port,
+		StorageGB: i.StorageGB, InternalDomain: i.InternalDomain, Env: i.Env, Status: i.Status, StatusReason: i.StatusReason,
+		CreatedAt: i.CreatedAt,
 	}
-	return nil // a kind that is newer than this version
+}
+
+type projectWithServices struct {
+	Services []ServiceItem `json:"services"`
 }
 
 // ProjectServices lists the services of every kind in a project, in one
@@ -59,13 +84,14 @@ func (c *Client) ProjectServices(ctx context.Context, project, environment strin
 	} else {
 		query.Set("environment", environment)
 	}
-	found, err := one[struct {
-		Services []ServiceItem `json:"services"`
-	}](ctx, c, "GET", path("projects", project)+"?"+query.Encode(), nil)
-	if err == nil && found.Services == nil { // it ignored include
+	found, err := one[projectWithServices](ctx, c, "GET", path("projects", project)+"?"+query.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	if found.Services == nil { // it ignored include
 		return nil, errNoLists
 	}
-	return found.Services, err
+	return found.Services, nil
 }
 
 // AllServices lists the services in every project. An empty kind or environment

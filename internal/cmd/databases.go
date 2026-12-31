@@ -33,11 +33,58 @@ func (a *app) findDatabase(ctx context.Context, ref string) (*api.Client, api.Da
 }
 
 func (a *app) getDatabases() *cobra.Command {
-	cmd := &cobra.Command{Use: "databases [name]", Short: "List databases, or show one with its size and connection details"}
-	return getCmd(a, cmd, a.completeDatabases, (*api.Client).Databases, api.KindDatabase, databaseOf,
-		[]string{"NAME", "STATUS", "ENGINE", "STORAGE", "ID"}, func(d api.Database) []string {
-			return []string{d.Name, d.Status, d.Engine, gigabytes(d.StorageGB), d.ID}
-		}, a.showDatabase)
+	var scope scopeFlags
+	var secrets bool
+	cmd := &cobra.Command{
+		Use:     "databases [name]",
+		Aliases: []string{"database", "db"},
+		Short:   "List databases, or show one with its size and connection details",
+		Args:    cobra.MaximumNArgs(1),
+		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+			if scope.widened() {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+			return a.completeDatabases(cmd, args, toComplete)
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := scope.check(cmd, args); err != nil {
+				return err
+			}
+			if len(args) == 1 {
+				return a.showDatabase(cmd.Context(), args[0], secrets)
+			}
+			if secrets {
+				return errors.New("--show-secrets needs a name")
+			}
+			headers := []string{"NAME", "STATUS", "ENGINE", "STORAGE", "ID"}
+			if scope.widened() {
+				items, err := a.services(cmd.Context(), scope, api.KindDatabase)
+				if err != nil {
+					return err
+				}
+				return table(a, scopedDatabases(items), scope.columns("PROJECT", "ENVIRONMENT", headers), func(d scopedDatabase) []string {
+					return scope.columns(d.Project, d.Environment, databaseCells(d.Database))
+				})
+			}
+			client, project, err := a.inEnvironment(cmd.Context())
+			if err != nil {
+				return err
+			}
+			databases, err := client.Databases(cmd.Context(), project.ID, a.env.ID)
+			if err != nil {
+				return err
+			}
+			return table(a, databases, headers, databaseCells)
+		},
+	}
+	scope.register(cmd, true)
+	showSecretsFlag(cmd, &secrets)
+	a.environmentFlag(cmd)
+	return cmd
+}
+
+func databaseCells(d api.Database) []string {
+	return []string{d.Name, d.Status, d.Engine, gigabytes(d.StorageGB), d.ID}
 }
 
 func gigabytes(n int) string { return strconv.Itoa(n) + " GB" }
@@ -110,9 +157,10 @@ func (a *app) databasesCreate() *cobra.Command {
 	var engine string
 	var storage int
 	cmd := &cobra.Command{
-		Use:   "database <name>",
-		Short: "Create a database and print its ID",
-		Args:  cobra.ExactArgs(1),
+		Use:     "database <name>",
+		Aliases: []string{"databases", "db"},
+		Short:   "Create a database and print its ID",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := requireName(args[0]); err != nil {
 				return err
@@ -135,6 +183,7 @@ func (a *app) databasesCreate() *cobra.Command {
 	cmd.Flags().StringVar(&engine, "engine", "postgres", "database engine")
 	cmd.Flags().IntVar(&storage, "storage", 0, "storage in GB")
 	_ = cmd.MarkFlagRequired("storage")
+	a.environmentFlag(cmd)
 	return cmd
 }
 
@@ -143,6 +192,7 @@ func (a *app) databasesEdit() *cobra.Command {
 	var storage int
 	cmd := &cobra.Command{
 		Use:               "database <name>",
+		Aliases:           []string{"databases", "db"},
 		Short:             "Rename a database or give it more storage",
 		Long:              "Rename a database or give it more storage. The engine can't be changed, and storage can't shrink.",
 		Args:              cobra.ExactArgs(1),
@@ -184,6 +234,7 @@ func (a *app) databasesEdit() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&name, "name", "", "new name")
 	cmd.Flags().IntVar(&storage, "storage", 0, "storage in GB")
+	a.environmentFlag(cmd)
 	return cmd
 }
 
@@ -191,6 +242,7 @@ func (a *app) databasesDelete() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:               "database <name>",
+		Aliases:           []string{"databases", "db"},
 		Short:             "Delete a database and its data",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeDatabases,
@@ -210,13 +262,15 @@ func (a *app) databasesDelete() *cobra.Command {
 		},
 	}
 	yesFlag(cmd, &yes)
+	a.environmentFlag(cmd)
 	return cmd
 }
 
 func (a *app) databasesLogs() *cobra.Command {
-	return &cobra.Command{
-		Use:   "database <name>",
-		Short: "Follow a database's logs",
+	cmd := &cobra.Command{
+		Use:     "database <name>",
+		Aliases: []string{"databases", "db"},
+		Short:   "Follow a database's logs",
 		Long: logsHelp + `
 
 While the database isn't running, this shows why, and switches to its logs once
@@ -231,4 +285,6 @@ it starts.`,
 			return a.logsEnded(cmd.Context(), client.DatabaseLogs(cmd.Context(), database.ProjectID, database.ID, a.printLog))
 		},
 	}
+	a.environmentFlag(cmd)
+	return cmd
 }
