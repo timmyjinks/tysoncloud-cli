@@ -111,13 +111,17 @@ Other commands work on production unless you pass --environment.`,
 func (a *app) listEnvironments(ctx context.Context, s scope) error {
 	var items []scoped[api.Environment]
 	if s.allProjects {
-		places, err := a.places(ctx, scope{allProjects: true, allEnvironments: true})
+		client, err := a.client()
 		if err != nil {
 			return err
 		}
-		for _, p := range places {
+		environments, err := client.AllEnvironments(ctx)
+		if err != nil {
+			return err
+		}
+		for _, e := range environments {
 			// An environment is the item here, so only the project is added.
-			items = append(items, scoped[api.Environment]{item: p.environment, project: p.project.Name})
+			items = append(items, scoped[api.Environment]{item: e.Environment, project: e.ProjectName})
 		}
 	} else {
 		client, project, err := a.inProject(ctx)
@@ -160,15 +164,40 @@ var contentHeaders = []string{"NAME", "TYPE", "STATUS", "DOMAIN", "ID"}
 func (c contents) rows() [][]string {
 	var rows [][]string
 	for _, s := range c.Services {
-		rows = append(rows, []string{s.Name, "service", s.Status, domainCell(s.PublicDomain, s.Public), s.ID})
+		rows = append(rows, dockerRow(s))
 	}
 	for _, s := range c.GithubServices {
-		rows = append(rows, []string{s.Name, "GitHub service", s.Status, domainCell(s.PublicDomain, s.Public), s.ID})
+		rows = append(rows, githubRow(s))
 	}
 	for _, d := range c.Databases {
-		rows = append(rows, []string{d.Name, "database", d.Status, "", d.ID})
+		rows = append(rows, databaseRow(d))
 	}
 	return rows
+}
+
+func dockerRow(s api.Service) []string {
+	return []string{s.Name, "service", s.Status, domainCell(s.PublicDomain, s.Public), s.ID}
+}
+
+func githubRow(s api.GithubService) []string {
+	return []string{s.Name, "GitHub service", s.Status, domainCell(s.PublicDomain, s.Public), s.ID}
+}
+
+func databaseRow(d api.Database) []string {
+	return []string{d.Name, "database", d.Status, "", d.ID}
+}
+
+// itemRow is nil for a kind this version doesn't know.
+func itemRow(i api.ServiceItem) []string {
+	switch i.Kind {
+	case api.KindDocker:
+		return dockerRow(i.Docker)
+	case api.KindGithub:
+		return githubRow(i.Github)
+	case api.KindDatabase:
+		return databaseRow(i.Database)
+	}
+	return nil
 }
 
 func (a *app) showEnvironment(ctx context.Context, ref string) error {

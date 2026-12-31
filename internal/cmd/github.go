@@ -120,7 +120,7 @@ func (a *app) findGithubService(ctx context.Context, ref string) (*api.Client, a
 
 func (a *app) getGithubServices() *cobra.Command {
 	cmd := &cobra.Command{Use: "services [name]", Short: "List GitHub services, or show one"}
-	return getCmd(a, cmd, a.completeGithubServices, (*api.Client).GithubServices, githubServicesIn,
+	return getCmd(a, cmd, a.completeGithubServices, (*api.Client).GithubServices, api.KindGithub, githubOf,
 		[]string{"NAME", "STATUS", "REPOSITORY", "BRANCH", "PORT", "DOMAIN", "ID"}, func(s api.GithubService) []string {
 			return []string{s.Name, s.Status, s.Repo, s.Branch, strconv.Itoa(s.Port), domainCell(s.PublicDomain, s.Public), s.ID}
 		}, a.showGithubService)

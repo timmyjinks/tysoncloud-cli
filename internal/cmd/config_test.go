@@ -81,7 +81,7 @@ func TestConfigInitAndApply(t *testing.T) {
 	if strings.Contains(stderr, "db-secret") || !strings.Contains(stderr, "Waiting for") {
 		t.Errorf("apply said %s", stderr)
 	}
-	if got := writes(h); !reflect.DeepEqual(got, []string{"POST databases", "POST services", "POST volumes"}) {
+	if got := writes(h); !reflect.DeepEqual(got, []string{"POST databases", "POST docker_services", "POST volumes"}) {
 		t.Errorf("writes = %v", got)
 	}
 	web := h.named("services", "web")
@@ -144,7 +144,7 @@ storage_gb = 20
 			t.Errorf("plan shows %q", secret)
 		}
 	}
-	if got := writes(h); !reflect.DeepEqual(got, []string{"PUT databases", "PUT services"}) {
+	if got := writes(h); !reflect.DeepEqual(got, []string{"PUT databases", "PUT docker_services"}) {
 		t.Errorf("writes = %v", got)
 	}
 
@@ -332,7 +332,7 @@ Error: create service "two": No room.`
 	h.api.Fail = nil
 	before := len(h.api.Writes())
 	h.ok("config", "apply", "--yes")
-	if got := writes(h)[before:]; !reflect.DeepEqual(got, []string{"POST services", "POST volumes"}) {
+	if got := writes(h)[before:]; !reflect.DeepEqual(got, []string{"POST docker_services", "POST volumes"}) {
 		t.Errorf("writes = %v", got)
 	}
 }
@@ -347,7 +347,7 @@ func TestConfigRedeploysFailedServiceBeforeAttaching(t *testing.T) {
 	}
 	writeConfig(t, "[[services]]\nname = \"web\"\nimage = \"app:1\"\nport = 3000\nvolume = { mount_path = \"/d\", storage_gb = 1 }\n")
 	h.ok("config", "apply", "--yes")
-	if got := writes(h); !reflect.DeepEqual(got, []string{"PUT services", "POST volumes"}) {
+	if got := writes(h); !reflect.DeepEqual(got, []string{"PUT docker_services", "POST volumes"}) {
 		t.Errorf("writes = %v", got)
 	}
 }

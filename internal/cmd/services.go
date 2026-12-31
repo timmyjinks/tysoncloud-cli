@@ -32,7 +32,7 @@ func (a *app) findService(ctx context.Context, ref string) (*api.Client, api.Ser
 
 func (a *app) getServices() *cobra.Command {
 	cmd := &cobra.Command{Use: "services [name]", Short: "List services, or show one"}
-	return getCmd(a, cmd, a.completeServices, (*api.Client).Services, servicesIn,
+	return getCmd(a, cmd, a.completeServices, (*api.Client).Services, api.KindDocker, dockerOf,
 		[]string{"NAME", "STATUS", "IMAGE", "PORT", "DOMAIN", "ID"}, func(s api.Service) []string {
 			return []string{s.Name, s.Status, s.Image, strconv.Itoa(s.Port), domainCell(s.PublicDomain, s.Public), s.ID}
 		}, a.showService)

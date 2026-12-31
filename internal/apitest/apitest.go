@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +27,7 @@ type Object = map[string]any
 type Request struct {
 	Method, Path string
 	Body         Object
+	Query        string // decoded
 }
 
 type Server struct {
@@ -44,8 +47,9 @@ type Server struct {
 	NoPreviousLogs bool
 	// NoEnvironments makes it an older API that ignores environments.
 	NoEnvironments bool
-	// NoOverview makes it an older API without the overview of everything.
-	NoOverview bool
+	// NoLists makes it an older API that can't list services of every kind, or
+	// everything that isn't in one project.
+	NoLists bool
 	// Promotion is the plan for promoting any environment.
 	Promotion Object
 
@@ -258,7 +262,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body Object
 	data, _ := io.ReadAll(r.Body)
 	_ = json.Unmarshal(data, &body)
-	request := Request{r.Method, r.URL.Path, body}
+	query, _ := url.QueryUnescape(r.URL.RawQuery)
+	request := Request{r.Method, r.URL.Path, body, query}
 	s.requests = append(s.requests, request)
 	if s.Fail != nil && r.Method != "GET" {
 		if message := s.Fail(request); message != "" {
@@ -274,19 +279,28 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(w, 200, Object{"private_services": true, "previous_logs": !s.NoPreviousLogs})
-	case parts[0] == "overview":
-		if s.NoOverview {
+	case len(parts) == 1 && (parts[0] == "services" || parts[0] == "environments"):
+		if s.NoLists {
 			w.WriteHeader(http.StatusMethodNotAllowed) // what its router answers
 			return
 		}
-		s.overview(w, r.URL.Query().Get("project"), r.URL.Query().Get("environment"))
+		if parts[0] == "environments" {
+			reply(w, 200, s.allEnvironments())
+			return
+		}
+		kind, environment := r.URL.Query().Get("kind"), r.URL.Query().Get("environment")
+		reply(w, 200, s.everyKind("", kind, environment))
 	case parts[0] == "github":
 		s.github(w, parts)
 	case parts[0] == "projects" && len(parts) <= 2:
+		if query := r.URL.Query(); r.Method == "GET" && len(parts) == 2 && query.Get("include") != "" && !s.NoLists {
+			s.projectWith(w, parts[1], query.Get("include"), query.Get("environment"))
+			return
+		}
 		s.project(w, r.Method, parts, body)
 	case parts[0] == "projects":
 		s.inProject(w, r, parts, body)
-	case parts[0] == "services" && len(parts) == 3:
+	case parts[0] == "docker_services" && len(parts) == 3:
 		if v := s.volumes[parts[1]]; v != nil {
 			reply(w, 200, v)
 			return
@@ -299,7 +313,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(404)
 	case len(parts) == 2:
-		if o := s.find(parts[0], parts[1]); o != nil {
+		if o := s.find(collection(parts[0]), parts[1]); o != nil {
 			if parts[0] == "databases" && s.CredentialsAfter > 0 {
 				s.CredentialsAfter--
 				pending := Object{}
@@ -318,24 +332,73 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// overview lists what matches both filters, which are names or IDs. An empty
-// filter matches everything.
-func (s *Server) overview(w http.ResponseWriter, project, environment string) {
-	matches := func(o Object, ref string) bool { return ref == "" || o["id"] == ref || o["name"] == ref }
-	out := map[string][]Object{"projects": {}, "environments": {}, "services": {}, "github_services": {}, "databases": {}}
+// collection is where children under a path segment are stored.
+func collection(segment string) string {
+	switch segment {
+	case "docker_services":
+		return "services"
+	case "services":
+		return "" // the old path, which the CLI shouldn't use
+	}
+	return segment
+}
+
+func (s *Server) allEnvironments() []Object {
+	out := []Object{}
 	for _, p := range s.projects {
-		if !matches(p, project) {
+		for _, e := range s.children["environments"] {
+			if e["project_id"] == p["id"] {
+				named := maps.Clone(e)
+				named["project_name"] = p["name"]
+				out = append(out, named)
+			}
+		}
+	}
+	return out
+}
+
+// everyKind lists services of every kind, by project and environment. An empty
+// project, kind or environment matches all.
+func (s *Server) everyKind(project, kind, environment string) []Object {
+	out := []Object{}
+	for _, e := range s.allEnvironments() {
+		if project != "" && e["project_id"] != project || environment != "" && e["id"] != environment && e["name"] != environment {
 			continue
 		}
-		out["projects"] = append(out["projects"], p)
-		for _, e := range s.children["environments"] {
-			if e["project_id"] != p["id"] || !matches(e, environment) {
+		for _, k := range [][2]string{{"docker", "services"}, {"github", "github_services"}, {"database", "databases"}} {
+			if kind != "" && kind != k[0] {
 				continue
 			}
-			out["environments"] = append(out["environments"], e)
-			for _, kind := range []string{"services", "github_services", "databases"} {
-				out[kind] = append(out[kind], s.withoutEnv(kind, p["id"].(string), e["id"].(string))...)
+			for _, o := range s.withoutEnv(k[1], e["project_id"].(string), e["id"].(string)) {
+				o["kind"], o["project_name"], o["environment_name"] = k[0], e["project_name"], e["name"]
+				out = append(out, o)
 			}
+		}
+	}
+	return out
+}
+
+func (s *Server) projectWith(w http.ResponseWriter, id, include, environment string) {
+	p := s.find("projects", id)
+	if p == nil {
+		fail(w, 404, "We couldn't find that project.")
+		return
+	}
+	environments := slices.DeleteFunc(s.allEnvironments(), func(e Object) bool { return e["project_id"] != id })
+	if environment != "" && !slices.ContainsFunc(environments, func(e Object) bool { return e["id"] == environment || e["name"] == environment }) {
+		fail(w, 404, "We couldn't find that environment.")
+		return
+	}
+	out := maps.Clone(p)
+	for _, part := range strings.Split(include, ",") {
+		switch part {
+		case "environments":
+			out[part] = environments
+		case "services":
+			out[part] = s.everyKind(id, "", environment)
+		default:
+			fail(w, 400, "A project can only include environments and services.")
+			return
 		}
 	}
 	reply(w, 200, out)
@@ -399,7 +462,7 @@ func remove(list []Object, id string) []Object {
 }
 
 func (s *Server) inProject(w http.ResponseWriter, r *http.Request, parts []string, body Object) {
-	method, project, kind := r.Method, parts[1], parts[2]
+	method, project, kind := r.Method, parts[1], collection(parts[2])
 	if s.find("projects", project) == nil {
 		fail(w, 404, "We couldn't find that project.")
 		return
@@ -548,7 +611,7 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request, parts []string) {
 		fail(w, 401, "Your session has expired. Please sign in again.")
 		return
 	}
-	if len(parts) != 5 || s.Get(parts[2], parts[3]) == nil {
+	if len(parts) != 5 || s.Get(collection(parts[2]), parts[3]) == nil {
 		fail(w, 404, "We couldn't find that service.")
 		return
 	}
@@ -575,7 +638,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, parts []string) {
 		fail(w, 401, "Your session has expired. Please sign in again.")
 		return
 	}
-	if len(parts) != 5 || s.Get(parts[2], parts[3]) == nil {
+	if len(parts) != 5 || s.Get(collection(parts[2]), parts[3]) == nil {
 		fail(w, 404, "We couldn't find that.")
 		return
 	}
@@ -605,7 +668,7 @@ func (s *Server) shell(w http.ResponseWriter, r *http.Request, parts []string) {
 		fail(w, 401, "Your session has expired. Please sign in again.")
 		return
 	}
-	service := s.Get(parts[2], parts[3])
+	service := s.Get(collection(parts[2]), parts[3])
 	if service == nil {
 		fail(w, 404, "We couldn't find that service.")
 		return

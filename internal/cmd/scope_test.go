@@ -204,9 +204,9 @@ func TestScopeFlagErrors(t *testing.T) {
 	}
 }
 
-func TestScopeWithoutOverview(t *testing.T) {
+func TestScopeWithoutLists(t *testing.T) {
 	h, _ := scopeHarness(t)
-	h.api.NoOverview = true
+	h.api.NoLists = true
 	for _, args := range [][]string{{"get", "services"}, {"get", "github", "services"}, {"get", "databases"}, {"get", "environments"}, {"get", "services", "--environment", "staging"}} {
 		h.ok(args...)
 	}
@@ -217,12 +217,7 @@ func TestScopeWithoutOverview(t *testing.T) {
 
 func TestScopeFails(t *testing.T) {
 	h, _ := scopeHarness(t)
-	h.api.OnRead = func(path string) string {
-		if path == "/overview" {
-			return "Something broke."
-		}
-		return ""
-	}
+	h.api.OnRead = func(string) string { return "Something broke." }
 	for _, args := range [][]string{{"get", "services", "-A"}, {"get", "all"}, {"get", "environments", "-A"}} {
 		stdout, stderr, code := h.run(args...)
 		if code != 1 || stdout != "" || !strings.Contains(stderr, "Something broke.") {
@@ -262,7 +257,7 @@ func TestScopeInterrupted(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	h.api.OnRead = func(path string) string {
-		if path == "/overview" {
+		if path == "/services" {
 			cancel()
 			<-release
 		}
@@ -277,8 +272,8 @@ func TestScopeInterrupted(t *testing.T) {
 
 // The API limits how fast it can be asked, so the number of requests must not
 // depend on how much there is.
-func TestScopeSendsOneRequest(t *testing.T) {
-	h, _ := scopeHarness(t)
+func TestScopeRequests(t *testing.T) {
+	h, shop := scopeHarness(t)
 	want := []string{"PROJECT NAME", "demo web", "shop api", "bare lone"}
 	for i := range 200 {
 		name := fmt.Sprintf("p%d", i)
@@ -288,17 +283,46 @@ func TestScopeSendsOneRequest(t *testing.T) {
 	}
 	h.lists(want, "get", "services", "-A")
 
-	for _, args := range [][]string{
-		{"get", "all"}, {"get", "all", "-p", "shop"}, {"get", "all", "--environment", "staging"}, {"get", "all", "-A"}, {"get", "all", "-E"}, {"get", "all", "-A", "-E"},
-		{"get", "services", "-A"}, {"get", "github", "services", "-E"}, {"get", "databases", "-A", "-E"},
-		{"get", "services", "-A", "--environment", "staging"}, {"get", "environments", "-A"},
+	t.Setenv(config.EnvProject, "")
+	h.ok("use", "project", "demo") // which stores its ID
+	demo := "/projects/" + h.project
+	for command, requests := range map[string][]string{
+		"get all":                                    {demo + "?environment=production&include=services"},
+		"get all --environment staging":              {demo + "?environment=staging&include=services"},
+		"get all -E":                                 {demo + "?include=environments,services"},
+		"get databases -E":                           {demo + "?include=environments,services"},
+		"get all -p " + shop:                         {"/projects/" + shop + "?environment=production&include=services"},
+		"get all -p shop":                            {"/projects?", "/projects/" + shop + "?environment=production&include=services"},
+		"get all -A":                                 {"/services?environment=production"},
+		"get all -A -E":                              {"/services?"},
+		"get services -A":                            {"/services?environment=production&kind=docker"},
+		"get services -A --environment staging":      {"/services?environment=staging&kind=docker"},
+		"get github services -A -E":                  {"/services?kind=github"},
+		"get databases -A -E":                        {"/services?kind=database"},
+		"get github services -A --environment pr-12": {"/services?environment=pr-12&kind=github", "/environments?"},
+		"get environments -A":                        {"/environments?"},
+		"get services":                               {"/projects?", demo + "/docker_services?"},
 	} {
 		before := len(h.api.Requests())
-		h.ok(args...)
-		if sent := h.api.Requests()[before:]; len(sent) != 1 || sent[0].Path != "/overview" {
-			t.Errorf("%v sent %v, want one request", args, sent)
+		h.ok(strings.Fields(command)...)
+		var sent []string
+		for _, r := range h.api.Requests()[before:] {
+			sent = append(sent, r.Path+"?"+r.Query)
+		}
+		if !reflect.DeepEqual(sent, requests) {
+			t.Errorf("%s sent %q, want %q", command, sent, requests)
 		}
 	}
+}
+
+func TestScopeProjectNamedLikeAnID(t *testing.T) {
+	h, _ := scopeHarness(t)
+	const name = "11111111-2222-3333-4444-555555555555"
+	project := h.api.Add("projects", apitest.Object{"name": name})
+	h.api.Add("services", apitest.Object{"name": "odd", "project_id": project})
+	h.lists([]string{"NAME TYPE", "odd service"}, "get", "all", "-p", name)
+	h.fails(`no environment named "nope"`, "get", "all", "-p", name, "--environment", "nope")
+	h.fails(`no project named "99999999-2222-3333-4444-555555555555"`, "get", "all", "-p", "99999999-2222-3333-4444-555555555555")
 }
 
 func TestScopeCompletion(t *testing.T) {
