@@ -44,6 +44,8 @@ type Server struct {
 	NoPreviousLogs bool
 	// NoEnvironments makes it an older API that ignores environments.
 	NoEnvironments bool
+	// NoOverview makes it an older API without the overview of everything.
+	NoOverview bool
 	// Promotion is the plan for promoting any environment.
 	Promotion Object
 
@@ -272,6 +274,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(w, 200, Object{"private_services": true, "previous_logs": !s.NoPreviousLogs})
+	case parts[0] == "overview":
+		if s.NoOverview {
+			w.WriteHeader(http.StatusMethodNotAllowed) // what its router answers
+			return
+		}
+		s.overview(w, r.URL.Query().Get("project"), r.URL.Query().Get("environment"))
 	case parts[0] == "github":
 		s.github(w, parts)
 	case parts[0] == "projects" && len(parts) <= 2:
@@ -308,6 +316,29 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(404)
 	}
+}
+
+// overview lists what matches both filters, which are names or IDs. An empty
+// filter matches everything.
+func (s *Server) overview(w http.ResponseWriter, project, environment string) {
+	matches := func(o Object, ref string) bool { return ref == "" || o["id"] == ref || o["name"] == ref }
+	out := map[string][]Object{"projects": {}, "environments": {}, "services": {}, "github_services": {}, "databases": {}}
+	for _, p := range s.projects {
+		if !matches(p, project) {
+			continue
+		}
+		out["projects"] = append(out["projects"], p)
+		for _, e := range s.children["environments"] {
+			if e["project_id"] != p["id"] || !matches(e, environment) {
+				continue
+			}
+			out["environments"] = append(out["environments"], e)
+			for _, kind := range []string{"services", "github_services", "databases"} {
+				out[kind] = append(out[kind], s.withoutEnv(kind, p["id"].(string), e["id"].(string))...)
+			}
+		}
+	}
+	reply(w, 200, out)
 }
 
 func (s *Server) github(w http.ResponseWriter, parts []string) {

@@ -5,11 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/timmyjinks/tysoncloud-cli/internal/apitest"
 	"github.com/timmyjinks/tysoncloud-cli/internal/config"
@@ -205,35 +204,55 @@ func TestScopeFlagErrors(t *testing.T) {
 	}
 }
 
-func TestScopeWithoutEnvironments(t *testing.T) {
+func TestScopeWithoutOverview(t *testing.T) {
 	h, _ := scopeHarness(t)
-	h.api.NoEnvironments = true
-	for _, args := range [][]string{{"get", "services"}, {"get", "services", "-A"}, {"get", "all", "-A"}} {
+	h.api.NoOverview = true
+	for _, args := range [][]string{{"get", "services"}, {"get", "github", "services"}, {"get", "databases"}, {"get", "environments"}, {"get", "services", "--environment", "staging"}} {
 		h.ok(args...)
 	}
-	for _, r := range h.api.Requests() {
-		if strings.Contains(r.Path, "environments") {
-			t.Errorf("asked for %s", r.Path)
-		}
+	for _, args := range [][]string{{"get", "all"}, {"get", "services", "-A"}, {"get", "services", "-E"}, {"get", "environments", "-A"}} {
+		h.fails("This TYSONCLOUD API doesn't support `get all`, -A or -E yet.", args...)
 	}
-	h.fails("doesn't support environments", "get", "services", "-E")
-	h.fails("doesn't support environments", "get", "services", "-A", "--environment", "staging")
 }
 
-func TestScopeProjectFails(t *testing.T) {
-	h, shop := scopeHarness(t)
+func TestScopeFails(t *testing.T) {
+	h, _ := scopeHarness(t)
 	h.api.OnRead = func(path string) string {
-		if strings.HasPrefix(path, "/projects/"+shop+"/") {
+		if path == "/overview" {
 			return "Something broke."
 		}
 		return ""
 	}
-	for _, args := range [][]string{{"get", "services", "-A"}, {"get", "all", "-A"}, {"get", "environments", "-A"}, {"get", "services", "-A", "-E"}} {
+	for _, args := range [][]string{{"get", "services", "-A"}, {"get", "all"}, {"get", "environments", "-A"}} {
 		stdout, stderr, code := h.run(args...)
-		if code != 1 || stdout != "" || !strings.Contains(stderr, `project "shop": Something broke.`) {
+		if code != 1 || stdout != "" || !strings.Contains(stderr, "Something broke.") {
 			t.Errorf("%v: code %d, stdout %q, stderr %q", args, code, stdout, stderr)
 		}
 	}
+}
+
+func TestScopeSelectedProject(t *testing.T) {
+	h, shop := scopeHarness(t)
+	want := []string{"NAME TYPE", "api service", "orders database"}
+	h.lists(want, "get", "all", "-p", "shop")
+	h.lists(want, "get", "all", "-p", shop)
+	h.lists([]string{"NAME TYPE", "api-staging service"}, "get", "all", "-p", "shop", "--environment", "staging")
+	h.fails(`no project named "nope"`, "get", "all", "-p", "nope")
+	h.fails(`no environment named "nope"`, "get", "all", "-p", "shop", "--environment", "nope")
+	h.fails(`no environment named "staging"`, "get", "all", "-p", "bare", "--environment", "staging")
+
+	t.Setenv(config.EnvProject, "")
+	h.fails("no project selected", "get", "all")
+	h.ok("use", "project", "shop")
+	h.lists(want, "get", "all")
+	req, _ := http.NewRequest("DELETE", h.api.URL+"/projects/"+shop, nil) // somewhere else
+	req.Header.Set("Authorization", "Bearer good")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	h.fails("your default project (shop) may be gone", "get", "all")
 }
 
 func TestScopeInterrupted(t *testing.T) {
@@ -243,7 +262,7 @@ func TestScopeInterrupted(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	h.api.OnRead = func(path string) string {
-		if strings.HasSuffix(path, "/services") {
+		if path == "/overview" {
 			cancel()
 			<-release
 		}
@@ -256,42 +275,29 @@ func TestScopeInterrupted(t *testing.T) {
 	}
 }
 
-// Projects are read a few at a time, and listed in the API's order however long
-// each takes.
-func TestScopeOrderAndLimit(t *testing.T) {
-	h := newHarness(t)
-	h.web(apitest.Object{"name": "s0"})
-	want := []string{"PROJECT NAME", "demo s0"}
-	for i := 1; i < 10; i++ {
+// The API limits how fast it can be asked, so the number of requests must not
+// depend on how much there is.
+func TestScopeSendsOneRequest(t *testing.T) {
+	h, _ := scopeHarness(t)
+	want := []string{"PROJECT NAME", "demo web", "shop api", "bare lone"}
+	for i := range 200 {
 		name := fmt.Sprintf("p%d", i)
 		project := h.api.Add("projects", apitest.Object{"name": name})
 		h.api.Add("services", apitest.Object{"name": fmt.Sprintf("s%d", i), "project_id": project})
 		want = append(want, fmt.Sprintf("%s s%d", name, i))
 	}
-
-	var mu sync.Mutex
-	running, most := 0, 0
-	h.api.OnRead = func(path string) string {
-		if !strings.HasSuffix(path, "/services") {
-			return ""
-		}
-		mu.Lock()
-		running++
-		most = max(most, running)
-		mu.Unlock()
-		delay := 20 * time.Millisecond
-		if strings.HasPrefix(path, "/projects/"+h.project) {
-			delay = 100 * time.Millisecond // the first one answers last
-		}
-		time.Sleep(delay)
-		mu.Lock()
-		running--
-		mu.Unlock()
-		return ""
-	}
 	h.lists(want, "get", "services", "-A")
-	if most < 2 || most > fetches {
-		t.Errorf("%d reads at once, want 2 to %d", most, fetches)
+
+	for _, args := range [][]string{
+		{"get", "all"}, {"get", "all", "-p", "shop"}, {"get", "all", "--environment", "staging"}, {"get", "all", "-A"}, {"get", "all", "-E"}, {"get", "all", "-A", "-E"},
+		{"get", "services", "-A"}, {"get", "github", "services", "-E"}, {"get", "databases", "-A", "-E"},
+		{"get", "services", "-A", "--environment", "staging"}, {"get", "environments", "-A"},
+	} {
+		before := len(h.api.Requests())
+		h.ok(args...)
+		if sent := h.api.Requests()[before:]; len(sent) != 1 || sent[0].Path != "/overview" {
+			t.Errorf("%v sent %v, want one request", args, sent)
+		}
 	}
 }
 

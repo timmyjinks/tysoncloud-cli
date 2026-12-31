@@ -2,6 +2,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -189,24 +190,36 @@ func (a *app) inProject(ctx context.Context) (*api.Client, api.Project, error) {
 }
 
 func (a *app) selectedProject(ctx context.Context, client *api.Client) (api.Project, error) {
-	ref := a.project
-	if ref == "" {
-		ref = os.Getenv(config.EnvProject)
+	ref, hint, err := projectRef(a.project)
+	if err != nil {
+		return api.Project{}, err
 	}
-	hint := ""
-	if ref == "" {
-		settings, err := config.LoadSettings()
-		if err != nil {
-			return api.Project{}, err
-		}
-		if settings.DefaultProject == nil {
-			return api.Project{}, fmt.Errorf("no project selected; pass --project, set %s, or run `tysoncloud use project <project>`", config.EnvProject)
-		}
-		ref = settings.DefaultProject.ID
-		hint = fmt.Sprintf("; your default project (%s) may be gone, so pick another with `tysoncloud use project`", settings.DefaultProject.Name)
+	projects, err := client.Projects(ctx)
+	if err != nil {
+		return api.Project{}, err
 	}
-	project, err := findProject(ctx, client, ref)
-	if err != nil && hint != "" && errors.As(err, new(*notFoundError)) {
+	return resolveProject(ref, hint, projects)
+}
+
+// projectRef is the project asked for with flag, or else the selected one. hint
+// ends the error for one that doesn't exist.
+func projectRef(flag string) (ref, hint string, err error) {
+	if ref = cmp.Or(flag, os.Getenv(config.EnvProject)); ref != "" {
+		return ref, "", nil
+	}
+	settings, err := config.LoadSettings()
+	if err != nil {
+		return "", "", err
+	}
+	if settings.DefaultProject == nil {
+		return "", "", fmt.Errorf("no project selected; pass --project, set %s, or run `tysoncloud use project <project>`", config.EnvProject)
+	}
+	return settings.DefaultProject.ID, fmt.Sprintf("; your default project (%s) may be gone, so pick another with `tysoncloud use project`", settings.DefaultProject.Name), nil
+}
+
+func resolveProject(ref, hint string, projects []api.Project) (api.Project, error) {
+	project, err := resolve("project", ref, projects, projectKey)
+	if hint != "" && errors.As(err, new(*notFoundError)) {
 		return project, fmt.Errorf("%w%s", err, hint)
 	}
 	return project, err

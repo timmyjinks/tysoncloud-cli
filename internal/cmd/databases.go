@@ -34,7 +34,7 @@ func (a *app) findDatabase(ctx context.Context, ref string) (*api.Client, api.Da
 
 func (a *app) getDatabases() *cobra.Command {
 	cmd := &cobra.Command{Use: "databases [name]", Short: "List databases, or show one with its size and connection details"}
-	return getCmd(a, cmd, a.completeDatabases, (*api.Client).Databases,
+	return getCmd(a, cmd, a.completeDatabases, (*api.Client).Databases, databasesIn,
 		[]string{"NAME", "STATUS", "ENGINE", "STORAGE", "ID"}, func(d api.Database) []string {
 			return []string{d.Name, d.Status, d.Engine, gigabytes(d.StorageGB), d.ID}
 		}, a.showDatabase)

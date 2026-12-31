@@ -2,20 +2,17 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/sync/errgroup"
 
 	"github.com/timmyjinks/tysoncloud-cli/internal/api"
 	"github.com/timmyjinks/tysoncloud-cli/internal/output"
 )
-
-// fetches is how many reads run at once; the API limits the rate of requests.
-const fetches = 4
 
 // scope is what -A and -E widen a command to.
 type scope struct{ allProjects, allEnvironments bool }
@@ -68,121 +65,89 @@ func (s scope) columns(project, environment string, cells []string) []string {
 	return append(out, cells...)
 }
 
-// place is a project and one of its environments, which is production if empty.
+// place is a project and one of its environments, with what's in it.
 type place struct {
 	project     api.Project
 	environment api.Environment
+	contents    contents
 }
 
-func (p place) environmentName() string {
-	if p.environment.ID == "" {
-		return "production"
-	}
-	return p.environment.Name
-}
-
-// scopeProjects returns every project with -A, and otherwise the selected one.
-func (a *app) scopeProjects(ctx context.Context, s scope) (*api.Client, []api.Project, error) {
+// places reads everything in the scope with one request, in the API's order.
+func (a *app) places(ctx context.Context, s scope) ([]place, error) {
+	var project, hint string
 	if !s.allProjects {
-		client, project, err := a.inProject(ctx)
-		return client, []api.Project{project}, err
+		var err error
+		if project, hint, err = projectRef(a.project); err != nil {
+			return nil, err
+		}
+	}
+	environment := ""
+	if !s.allEnvironments {
+		environment = cmp.Or(a.environmentRef(), "production")
 	}
 	client, err := a.client()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	projects, err := client.Projects(ctx)
-	return client, projects, err
-}
-
-// places returns where to read from, in the API's order. Without -A or -E that
-// is the selected project and environment.
-func (a *app) places(ctx context.Context, s scope) (*api.Client, []place, error) {
-	if !s.widened() {
-		client, project, err := a.inEnvironment(ctx)
-		return client, []place{{project, a.env}}, err
-	}
-	client, projects, err := a.scopeProjects(ctx, s)
+	all, err := client.Overview(ctx, project, environment)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
-	ref := a.environmentRef()
+	projects := all.Projects
+	if !s.allProjects {
+		selected, err := resolveProject(project, hint, projects)
+		if err != nil {
+			return nil, err
+		}
+		projects = []api.Project{selected}
+	}
+	environments := map[string][]api.Environment{}
+	for _, e := range all.Environments {
+		environments[e.ProjectID] = append(environments[e.ProjectID], e)
+	}
+	in := map[string]*contents{}
+	at := func(environment string) *contents {
+		if in[environment] == nil {
+			in[environment] = &contents{}
+		}
+		return in[environment]
+	}
+	for _, item := range all.Services {
+		c := at(item.EnvironmentID)
+		c.Services = append(c.Services, item)
+	}
+	for _, item := range all.GithubServices {
+		c := at(item.EnvironmentID)
+		c.GithubServices = append(c.GithubServices, item)
+	}
+	for _, item := range all.Databases {
+		c := at(item.EnvironmentID)
+		c.Databases = append(c.Databases, item)
+	}
+
 	var places []place
-	// Production needs no look at the environments, so -A alone also works on an
-	// API that predates them.
-	if !s.allEnvironments && ref == "" {
-		for _, p := range projects {
-			places = append(places, place{project: p})
-		}
-		return client, places, nil
-	}
-
-	environments, err := inEach(ctx, projects, projectName, func(ctx context.Context, p api.Project) ([]api.Environment, error) {
-		return client.Environments(ctx, p.ID)
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	for i, p := range projects {
-		if s.allEnvironments {
-			for _, e := range environments[i] {
-				places = append(places, place{p, e})
+	for _, p := range projects {
+		found := environments[p.ID]
+		if !s.allEnvironments {
+			e, err := resolve("environment", environment, found, environmentKey)
+			switch {
+			case err == nil:
+				found = []api.Environment{e}
+			case s.allProjects && errors.As(err, new(*notFoundError)): // not every project has it
+				found = nil
+			default:
+				return nil, err
 			}
-			continue
 		}
-		e, err := resolve("environment", ref, environments[i], environmentKey)
-		switch {
-		case errors.As(err, new(*notFoundError)): // not every project has it
-		case err != nil:
-			return nil, nil, errorIn(p.Name, err)
-		default:
-			places = append(places, place{p, e})
+		for _, e := range found {
+			places = append(places, place{p, e, *at(e.ID)})
 		}
 	}
-	if !s.allEnvironments && len(places) == 0 {
-		return nil, nil, fmt.Errorf("%w in any project", &notFoundError{"environment", ref})
+	if len(places) == 0 && a.environmentRef() != "" && !s.allEnvironments {
+		return nil, fmt.Errorf("%w in any project", &notFoundError{"environment", environment})
 	}
-	return client, places, nil
-}
-
-func projectName(p api.Project) string { return p.Name }
-
-func errorIn(project string, err error) error {
-	return fmt.Errorf("project %q: %w", project, err)
-}
-
-// inEach reads from each of from, a few at a time, and returns the results in
-// the same order. It stops at the first error.
-func inEach[F, T any](ctx context.Context, from []F, project func(F) string, read func(context.Context, F) (T, error)) ([]T, error) {
-	group, groupCtx := errgroup.WithContext(ctx)
-	group.SetLimit(fetches)
-	found := make([]T, len(from))
-	for i, f := range from {
-		group.Go(func() error {
-			result, err := read(groupCtx, f)
-			if err != nil {
-				return errorIn(project(f), err)
-			}
-			found[i] = result
-			return nil
-		})
-	}
-	err := group.Wait()
-	if ctx.Err() != nil {
-		return nil, ctx.Err() // Ctrl-C, which run reports only if it's unwrapped
-	}
-	return found, err
-}
-
-// readPlaces reads from each place. With only one there is no project to name in
-// an error.
-func readPlaces[T any](ctx context.Context, s scope, places []place, read func(context.Context, place) (T, error)) ([]T, error) {
-	if !s.widened() {
-		result, err := read(ctx, places[0])
-		return []T{result}, err
-	}
-	return inEach(ctx, places, func(p place) string { return p.project.Name }, read)
+	return places, nil
 }
 
 // scoped is an item and where it was found.
@@ -219,16 +184,20 @@ func encode(v any) ([]byte, error) {
 	return bytes.TrimSpace(b.Bytes()), err
 }
 
-// scopedItems flattens what was found in each place.
-func scopedItems[T any](places []place, found [][]T) []scoped[T] {
+// scopedItems takes one kind of thing out of each place.
+func scopedItems[T any](places []place, of func(contents) []T) []scoped[T] {
 	var out []scoped[T]
-	for i, p := range places {
-		for _, item := range found[i] {
-			out = append(out, scoped[T]{item, p.project.Name, p.environmentName()})
+	for _, p := range places {
+		for _, item := range of(p.contents) {
+			out = append(out, scoped[T]{item, p.project.Name, p.environment.Name})
 		}
 	}
 	return out
 }
+
+func servicesIn(c contents) []api.Service             { return c.Services }
+func githubServicesIn(c contents) []api.GithubService { return c.GithubServices }
+func databasesIn(c contents) []api.Database           { return c.Databases }
 
 // asJSON is what --json prints: the items as they are, with where they were
 // found added if the scope is wider than one place.
@@ -256,9 +225,10 @@ func scopedTable[T any](a *app, s scope, items []scoped[T], headers []string, ro
 }
 
 // getCmd completes cmd, which lists one kind of thing in the scope, or shows the
-// one named.
+// one named. A single environment is listed with list, which every version of the
+// API has, and anything wider with of.
 func getCmd[T any](a *app, cmd *cobra.Command, complete cobra.CompletionFunc,
-	list func(c *api.Client, ctx context.Context, project, environment string) ([]T, error),
+	list func(c *api.Client, ctx context.Context, project, environment string) ([]T, error), of func(contents) []T,
 	headers []string, row func(T) []string,
 	show func(ctx context.Context, ref string, secrets bool) error,
 ) *cobra.Command {
@@ -276,17 +246,26 @@ func getCmd[T any](a *app, cmd *cobra.Command, complete cobra.CompletionFunc,
 		if secrets {
 			return errors.New("--show-secrets needs a name")
 		}
-		client, places, err := a.places(cmd.Context(), s)
+		if s.widened() {
+			places, err := a.places(cmd.Context(), s)
+			if err != nil {
+				return err
+			}
+			return scopedTable(a, s, scopedItems(places, of), headers, row)
+		}
+		client, project, err := a.inEnvironment(cmd.Context())
 		if err != nil {
 			return err
 		}
-		found, err := readPlaces(cmd.Context(), s, places, func(ctx context.Context, p place) ([]T, error) {
-			return list(client, ctx, p.project.ID, p.environment.ID)
-		})
+		found, err := list(client, cmd.Context(), project.ID, a.env.ID)
 		if err != nil {
 			return err
 		}
-		return scopedTable(a, s, scopedItems(places, found), headers, row)
+		items := make([]scoped[T], len(found))
+		for i, item := range found {
+			items[i].item = item
+		}
+		return scopedTable(a, s, items, headers, row)
 	}
 	s.flags(cmd)
 	showSecretsFlag(cmd, &secrets)
@@ -303,38 +282,26 @@ func (a *app) getAll() *cobra.Command {
 			if err := s.check(cmd, args); err != nil {
 				return err
 			}
-			client, places, err := a.places(cmd.Context(), s)
-			if err != nil {
-				return err
-			}
-			found, err := readPlaces(cmd.Context(), s, places, func(ctx context.Context, p place) (contents, error) {
-				return readContents(ctx, client, p.project.ID, p.environment.ID)
-			})
+			places, err := a.places(cmd.Context(), s)
 			if err != nil {
 				return err
 			}
 
 			if a.json {
-				services := make([][]api.Service, len(found))
-				github := make([][]api.GithubService, len(found))
-				databases := make([][]api.Database, len(found))
-				for i, c := range found {
-					services[i], github[i], databases[i] = c.Services, c.GithubServices, c.Databases
-				}
 				return output.JSON(a.out, struct {
 					Services       any `json:"services"`
 					GithubServices any `json:"github_services"`
 					Databases      any `json:"databases"`
 				}{
-					asJSON(s, scopedItems(places, services)),
-					asJSON(s, scopedItems(places, github)),
-					asJSON(s, scopedItems(places, databases)),
+					asJSON(s, scopedItems(places, servicesIn)),
+					asJSON(s, scopedItems(places, githubServicesIn)),
+					asJSON(s, scopedItems(places, databasesIn)),
 				})
 			}
 			var rows [][]string
-			for i, p := range places {
-				for _, row := range found[i].rows() {
-					rows = append(rows, s.columns(p.project.Name, p.environmentName(), row))
+			for _, p := range places {
+				for _, row := range p.contents.rows() {
+					rows = append(rows, s.columns(p.project.Name, p.environment.Name, row))
 				}
 			}
 			return output.Table(a.out, s.columns("PROJECT", "ENVIRONMENT", contentHeaders), rows)

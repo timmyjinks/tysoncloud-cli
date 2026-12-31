@@ -109,29 +109,27 @@ Other commands work on production unless you pass --environment.`,
 }
 
 func (a *app) listEnvironments(ctx context.Context, s scope) error {
-	client, projects, err := a.scopeProjects(ctx, s)
-	if err != nil {
-		return err
-	}
-	var found [][]api.Environment
-	if s.allProjects {
-		found, err = inEach(ctx, projects, projectName, func(ctx context.Context, p api.Project) ([]api.Environment, error) {
-			return client.Environments(ctx, p.ID)
-		})
-	} else {
-		var environments []api.Environment
-		environments, err = client.Environments(ctx, projects[0].ID)
-		found = [][]api.Environment{environments}
-	}
-	if err != nil {
-		return err
-	}
-
 	var items []scoped[api.Environment]
-	for i, p := range projects {
-		for _, e := range found[i] {
+	if s.allProjects {
+		places, err := a.places(ctx, scope{allProjects: true, allEnvironments: true})
+		if err != nil {
+			return err
+		}
+		for _, p := range places {
 			// An environment is the item here, so only the project is added.
-			items = append(items, scoped[api.Environment]{item: e, project: p.Name})
+			items = append(items, scoped[api.Environment]{item: p.environment, project: p.project.Name})
+		}
+	} else {
+		client, project, err := a.inProject(ctx)
+		if err != nil {
+			return err
+		}
+		environments, err := client.Environments(ctx, project.ID)
+		if err != nil {
+			return err
+		}
+		for _, e := range environments {
+			items = append(items, scoped[api.Environment]{item: e})
 		}
 	}
 	return scopedTable(a, s, items, []string{"NAME", "KIND", "RESOURCES", "ID"}, func(e api.Environment) []string {
