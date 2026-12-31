@@ -18,7 +18,7 @@ import (
 )
 
 // ErrNotLoggedIn means there are no usable stored credentials.
-var ErrNotLoggedIn = errors.New("you are not logged in; run `tysoncloud login`")
+var ErrNotLoggedIn = errors.New("you are not logged in; run `tysoncloud auth login`")
 
 // Credentials are the tokens from a login, plus the Clerk app that issued them,
 // since only that app can refresh or revoke them.
@@ -93,7 +93,7 @@ func (s *Store) loadFile() (Credentials, error) {
 		return c, err
 	}
 	if json.Unmarshal(data, &c) != nil || c.AccessToken == "" {
-		return Credentials{}, fmt.Errorf("%s is damaged; run `tysoncloud login` again", s.file())
+		return Credentials{}, fmt.Errorf("%s is damaged; run `tysoncloud auth login` again", s.file())
 	}
 	return c, nil
 }

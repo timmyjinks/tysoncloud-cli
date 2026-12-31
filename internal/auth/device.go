@@ -16,7 +16,7 @@ import (
 )
 
 // ErrDeviceNotEnabled means Clerk has device login turned off.
-var ErrDeviceNotEnabled = errors.New("device login isn't enabled for this Clerk application; use plain `tysoncloud login` instead")
+var ErrDeviceNotEnabled = errors.New("device login isn't enabled for this Clerk application; use plain `tysoncloud auth login` instead")
 
 // pollWait is replaced in tests, which can't wait real polling intervals.
 var pollWait = func(ctx context.Context, d time.Duration) error {
@@ -72,7 +72,7 @@ func DeviceLogin(ctx context.Context, opts LoginOptions) (Credentials, error) {
 // pollDevice is used instead of the oauth2 package's version because that one
 // gives up on the first network error.
 func pollDevice(ctx context.Context, p provider, clientID string, device *oauth2.DeviceAuthResponse) (*oauth2.Token, error) {
-	errExpired := errors.New("the code expired; run `tysoncloud login --device` to get a new one")
+	errExpired := errors.New("the code expired; run `tysoncloud auth login --device` to get a new one")
 
 	interval := time.Duration(max(device.Interval, 1)) * time.Second
 	if device.Interval == 0 {
@@ -111,7 +111,7 @@ func pollDevice(ctx context.Context, p provider, clientID string, device *oauth2
 		case "expired_token":
 			return nil, errExpired
 		case "invalid_grant":
-			return nil, errors.New("the code is no longer valid; run `tysoncloud login --device` to get a new one")
+			return nil, errors.New("the code is no longer valid; run `tysoncloud auth login --device` to get a new one")
 		case "invalid_client":
 			return nil, errors.New("Clerk doesn't recognise this CLI's client ID; try updating tysoncloud")
 		default:

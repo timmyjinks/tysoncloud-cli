@@ -11,17 +11,10 @@ import (
 	"github.com/timmyjinks/tysoncloud-cli/internal/output"
 )
 
-func (a *app) volumesCmd() *cobra.Command {
-	c := group("volumes", "Manage the volume attached to a service",
-		a.volumesGet(), a.volumesAttach(), a.volumesDetach())
-	c.Aliases = []string{"volume"}
-	a.environmentFlag(c)
-	return c
-}
-
 func (a *app) volumesGet() *cobra.Command {
-	return &cobra.Command{
-		Use:               "get <service>",
+	cmd := &cobra.Command{
+		Use:               "volume <service>",
+		Aliases:           []string{"volumes"},
 		Short:             "Show a service's volume",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeServices,
@@ -42,13 +35,16 @@ func (a *app) volumesGet() *cobra.Command {
 				[2]string{"Mount path", volume.MountPath}, [2]string{"Storage", gigabytes(volume.StorageGB)})
 		},
 	}
+	a.environmentFlag(cmd)
+	return cmd
 }
 
 func (a *app) volumesAttach() *cobra.Command {
 	var mountPath string
 	var storage int
 	cmd := &cobra.Command{
-		Use:               "attach <service>",
+		Use:               "volume <service>",
+		Aliases:           []string{"volumes"},
 		Short:             "Create a volume and attach it to a service",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeServices,
@@ -80,13 +76,15 @@ func (a *app) volumesAttach() *cobra.Command {
 	cmd.Flags().IntVar(&storage, "storage", 0, "storage in GB")
 	_ = cmd.MarkFlagRequired("mount-path")
 	_ = cmd.MarkFlagRequired("storage")
+	a.environmentFlag(cmd)
 	return cmd
 }
 
 func (a *app) volumesDetach() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:               "detach <service>",
+		Use:               "volume <service>",
+		Aliases:           []string{"volumes"},
 		Short:             "Detach a service's volume and delete its data",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeServices,
@@ -111,5 +109,6 @@ func (a *app) volumesDetach() *cobra.Command {
 		},
 	}
 	yesFlag(cmd, &yes)
+	a.environmentFlag(cmd)
 	return cmd
 }

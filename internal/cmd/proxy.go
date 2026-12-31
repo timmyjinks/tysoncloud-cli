@@ -30,15 +30,16 @@ type proxyTarget struct {
 
 func (a *app) databasesProxy() *cobra.Command {
 	return a.proxyCmd(&cobra.Command{
-		Use:   "proxy <database>",
-		Short: "Reach a database from this computer",
+		Use:     "database <name>",
+		Aliases: []string{"databases", "db"},
+		Short:   "Reach a database from this computer",
 		Long: `Open a port on this computer that leads to a database, until you press Ctrl-C.
 Any Postgres client can use it. Only programs on this computer can connect, and
 they still need the database's username and password, which
-'databases get <database> --show-secrets' prints.
+'get database <database> --show-secrets' prints.
 
 With --json, prints the host and port as JSON once it's ready.`,
-		Example: "  tysoncloud databases proxy primary\n  tysoncloud databases proxy primary --port 5433",
+		Example: "  tysoncloud proxy database primary\n  tysoncloud proxy database primary --port 5433",
 	}, "local port, or 0 for any free one (default the database's own port)",
 		func(ctx context.Context, ref string) (proxyTarget, error) {
 			client, found, err := a.findDatabase(ctx, ref)
@@ -70,10 +71,11 @@ const serviceProxyPort = "local port, or 0 for any free one (default the service
 
 func (a *app) servicesProxy() *cobra.Command {
 	return a.proxyCmd(&cobra.Command{
-		Use:     "proxy <service>",
+		Use:     "service <name>",
+		Aliases: []string{"services"},
 		Short:   "Reach a service's port from this computer",
 		Long:    serviceProxyHelp,
-		Example: "  tysoncloud services proxy web\n  tysoncloud services proxy web --port 9000",
+		Example: "  tysoncloud proxy service web\n  tysoncloud proxy service web --port 9000",
 	}, serviceProxyPort,
 		func(ctx context.Context, ref string) (proxyTarget, error) {
 			client, s, err := a.findService(ctx, ref)
@@ -89,10 +91,11 @@ func (a *app) servicesProxy() *cobra.Command {
 
 func (a *app) githubProxy() *cobra.Command {
 	return a.proxyCmd(&cobra.Command{
-		Use:     "proxy <service>",
+		Use:     "service <name>",
+		Aliases: []string{"services"},
 		Short:   "Reach a GitHub service's port from this computer",
 		Long:    serviceProxyHelp,
-		Example: "  tysoncloud github services proxy web\n  tysoncloud github services proxy web --port 9000",
+		Example: "  tysoncloud proxy github service web\n  tysoncloud proxy github service web --port 9000",
 	}, serviceProxyPort,
 		func(ctx context.Context, ref string) (proxyTarget, error) {
 			client, s, err := a.findGithubService(ctx, ref)
@@ -148,6 +151,7 @@ func (a *app) proxyCmd(cmd *cobra.Command, portHelp string, find func(ctx contex
 		return a.serveProxy(cmd.Context(), target, ln)
 	}
 	cmd.Flags().IntVar(&port, "port", 0, portHelp)
+	a.environmentFlag(cmd)
 	return cmd
 }
 

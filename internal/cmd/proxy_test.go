@@ -45,7 +45,7 @@ func TestProxy(t *testing.T) {
 
 func testProxy(t *testing.T, kind string, object apitest.Object, message string) {
 	h := newHarness(t)
-	id, group := h.add(kind, object), strings.Split(strings.Replace(kind, "_", " ", 1), " ")
+	id, words := h.add(kind, object), strings.Split(strings.TrimSuffix(kind, "s"), "_")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -54,7 +54,7 @@ func testProxy(t *testing.T, kind string, object apitest.Object, message string)
 	code := make(chan int, 1)
 	go func() {
 		a := &app{in: strings.NewReader(""), out: outWriter, err: &stderr}
-		c := a.run(ctx, append(group, "proxy", "main", "--port", "0", "--json"))
+		c := a.run(ctx, append(append([]string{"proxy"}, words...), "main", "--port", "0", "--json"))
 		outWriter.Close()
 		code <- c
 	}()
@@ -100,7 +100,7 @@ func testProxy(t *testing.T, kind string, object apitest.Object, message string)
 	}
 	say(second, "still here")
 
-	h.ok(append(group, "delete", id, "--yes")...)
+	h.ok(append(append([]string{"delete"}, words...), id, "--yes")...)
 	if _, err := dial().Read(make([]byte, 1)); err == nil {
 		t.Error("connected to something deleted")
 	}
@@ -147,8 +147,8 @@ func TestProxyErrors(t *testing.T) {
 	taken := ln.Addr().(*net.TCPAddr).Port
 	h.add("databases", apitest.Object{"name": "main", "engine": "postgres", "port": taken})
 
-	h.fails("no database named", "databases", "proxy", "nope")
-	h.fails("already in use", "databases", "proxy", "main")
-	h.fails("already in use", "databases", "proxy", "main", "--port", strconv.Itoa(taken))
-	h.fails("--port must be", "databases", "proxy", "main", "--port", "70000")
+	h.fails("no database named", "proxy", "database", "nope")
+	h.fails("already in use", "proxy", "database", "main")
+	h.fails("already in use", "proxy", "database", "main", "--port", strconv.Itoa(taken))
+	h.fails("--port must be", "proxy", "database", "main", "--port", "70000")
 }

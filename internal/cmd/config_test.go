@@ -31,7 +31,7 @@ func configHarness(t *testing.T) *harness {
 
 func (h *harness) named(kind, name string) apitest.Object {
 	h.t.Helper()
-	out, _ := h.ok(kind, "list", "--json")
+	out, _ := h.ok("get", kind, "--json")
 	var items []map[string]any
 	if err := json.Unmarshal([]byte(out), &items); err != nil {
 		h.t.Fatal(err)
@@ -81,7 +81,7 @@ func TestConfigInitAndApply(t *testing.T) {
 	if strings.Contains(stderr, "db-secret") || !strings.Contains(stderr, "Waiting for") {
 		t.Errorf("apply said %s", stderr)
 	}
-	if got := writes(h); !reflect.DeepEqual(got, []string{"POST databases", "POST services", "POST volumes"}) {
+	if got := writes(h); !reflect.DeepEqual(got, []string{"POST databases", "POST docker_services", "POST volumes"}) {
 		t.Errorf("writes = %v", got)
 	}
 	web := h.named("services", "web")
@@ -144,7 +144,7 @@ storage_gb = 20
 			t.Errorf("plan shows %q", secret)
 		}
 	}
-	if got := writes(h); !reflect.DeepEqual(got, []string{"PUT databases", "PUT services"}) {
+	if got := writes(h); !reflect.DeepEqual(got, []string{"PUT databases", "PUT docker_services"}) {
 		t.Errorf("writes = %v", got)
 	}
 
@@ -249,7 +249,7 @@ port = 81
 func TestConfigRefusesBeforeChanging(t *testing.T) {
 	h := configHarness(t)
 	web := h.web(nil)
-	h.ok("volumes", "attach", "web", "--mount-path", "/data", "--storage", "10")
+	h.ok("attach", "volume", "web", "--mount-path", "/data", "--storage", "10")
 	h.add("databases", apitest.Object{"name": "main", "engine": "postgres", "storage": 10, "env": map[string]string{"password": "p"}})
 	h.add("databases", apitest.Object{"name": "stuck", "engine": "postgres", "storage": 10})
 	timeout := credentialsTimeout
@@ -332,7 +332,7 @@ Error: create service "two": No room.`
 	h.api.Fail = nil
 	before := len(h.api.Writes())
 	h.ok("config", "apply", "--yes")
-	if got := writes(h)[before:]; !reflect.DeepEqual(got, []string{"POST services", "POST volumes"}) {
+	if got := writes(h)[before:]; !reflect.DeepEqual(got, []string{"POST docker_services", "POST volumes"}) {
 		t.Errorf("writes = %v", got)
 	}
 }
@@ -347,7 +347,7 @@ func TestConfigRedeploysFailedServiceBeforeAttaching(t *testing.T) {
 	}
 	writeConfig(t, "[[services]]\nname = \"web\"\nimage = \"app:1\"\nport = 3000\nvolume = { mount_path = \"/d\", storage_gb = 1 }\n")
 	h.ok("config", "apply", "--yes")
-	if got := writes(h); !reflect.DeepEqual(got, []string{"PUT services", "POST volumes"}) {
+	if got := writes(h); !reflect.DeepEqual(got, []string{"PUT docker_services", "POST volumes"}) {
 		t.Errorf("writes = %v", got)
 	}
 }

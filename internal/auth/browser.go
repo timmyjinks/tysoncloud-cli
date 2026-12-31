@@ -80,7 +80,7 @@ func BrowserLogin(ctx context.Context, opts LoginOptions) (Credentials, error) {
 	select {
 	case result = <-results:
 	case <-timer.C:
-		return Credentials{}, fmt.Errorf("login timed out after %s; run `tysoncloud login` to try again", timeout)
+		return Credentials{}, fmt.Errorf("login timed out after %s; run `tysoncloud auth login` to try again", timeout)
 	case <-ctx.Done():
 		return Credentials{}, ctx.Err()
 	}

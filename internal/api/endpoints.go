@@ -55,30 +55,30 @@ func (c *Client) DeleteProject(ctx context.Context, id string) error {
 // Services lists an environment's services; an empty environment is production.
 // So do GithubServices and Databases.
 func (c *Client) Services(ctx context.Context, project, environment string) ([]Service, error) {
-	return list[Service](ctx, c, inEnvironment(path("projects", project, "services"), environment))
+	return list[Service](ctx, c, inEnvironment(path("projects", project, "docker_services"), environment))
 }
 
 func (c *Client) Service(ctx context.Context, id string) (Service, error) {
-	return one[Service](ctx, c, "GET", path("services", id), nil)
+	return one[Service](ctx, c, "GET", path("docker_services", id), nil)
 }
 
 func (c *Client) CreateService(ctx context.Context, project string, in ServiceCreate) error {
-	return c.do(ctx, "POST", path("projects", project, "services"), in, nil)
+	return c.do(ctx, "POST", path("projects", project, "docker_services"), in, nil)
 }
 
 func (c *Client) UpdateService(ctx context.Context, project, id string, in ServiceUpdate) error {
-	return c.do(ctx, "PUT", path("projects", project, "services", id), in, nil)
+	return c.do(ctx, "PUT", path("projects", project, "docker_services", id), in, nil)
 }
 
 func (c *Client) DeleteService(ctx context.Context, project, id string) error {
-	return c.do(ctx, "DELETE", path("projects", project, "services", id), nil, nil)
+	return c.do(ctx, "DELETE", path("projects", project, "docker_services", id), nil, nil)
 }
 
 // ServiceLogs follows the logs, or with previous gets the output from before the
 // container last stopped. Check Features first: an older API ignores previous
 // and sends live logs.
 func (c *Client) ServiceLogs(ctx context.Context, project, id string, previous bool, line func(string) error) error {
-	return c.streamLogs(ctx, logsPath(path("projects", project, "services", id, "logs"), previous), line)
+	return c.streamLogs(ctx, logsPath(path("projects", project, "docker_services", id, "logs"), previous), line)
 }
 
 func (c *Client) GithubServices(ctx context.Context, project, environment string) ([]GithubService, error) {
@@ -159,15 +159,15 @@ func (c *Client) DatabaseLogs(ctx context.Context, project, id string, line func
 }
 
 func (c *Client) Volume(ctx context.Context, service string) (Volume, error) {
-	return one[Volume](ctx, c, "GET", path("services", service, "volumes"), nil)
+	return one[Volume](ctx, c, "GET", path("docker_services", service, "volumes"), nil)
 }
 
 func (c *Client) AttachVolume(ctx context.Context, project, service string, in VolumeCreate) error {
-	return c.do(ctx, "POST", path("projects", project, "services", service, "volumes"), in, nil)
+	return c.do(ctx, "POST", path("projects", project, "docker_services", service, "volumes"), in, nil)
 }
 
 func (c *Client) DetachVolume(ctx context.Context, project, service string) error {
-	return c.do(ctx, "DELETE", path("projects", project, "services", service, "volumes"), nil, nil)
+	return c.do(ctx, "DELETE", path("projects", project, "docker_services", service, "volumes"), nil, nil)
 }
 
 func inEnvironment(p, environment string) string {

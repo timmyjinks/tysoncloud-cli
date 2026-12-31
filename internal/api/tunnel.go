@@ -26,7 +26,7 @@ func (c *Client) ProxyDatabase(ctx context.Context, project, id string, conn net
 
 // ProxyService is ProxyDatabase for a service's port.
 func (c *Client) ProxyService(ctx context.Context, project, id string, conn net.Conn) error {
-	return c.proxy(ctx, path("projects", project, "services", id, "proxy"), conn)
+	return c.proxy(ctx, path("projects", project, "docker_services", id, "proxy"), conn)
 }
 
 // ProxyGithubService is ProxyDatabase for a GitHub service's port.

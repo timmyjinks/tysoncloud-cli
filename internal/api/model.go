@@ -139,7 +139,7 @@ type Database struct {
 	Status       string    `json:"status,omitempty"`
 	StatusReason string    `json:"status_reason,omitempty"`
 	CreatedAt    time.Time `json:"created_at,omitzero"`
-	// Usage is fetched separately, and only by `databases get`.
+	// Usage is fetched separately, and only by `get database`.
 	Usage *DatabaseUsage `json:"usage,omitempty"`
 }
 

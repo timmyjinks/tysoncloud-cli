@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -10,19 +11,17 @@ import (
 	"github.com/timmyjinks/tysoncloud-cli/internal/output"
 )
 
-func (a *app) projectsCmd() *cobra.Command {
-	c := group("projects", "Manage projects",
-		a.projectsList(), a.projectsGet(), a.projectsCreate(), a.projectsEdit(), a.projectsDelete(), a.projectsUse())
-	c.Aliases = []string{"project"}
-	return c
-}
-
-func (a *app) projectsList() *cobra.Command {
+func (a *app) getProjects() *cobra.Command {
 	return &cobra.Command{
-		Use:   "list",
-		Short: "List your projects",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Use:               "projects [name]",
+		Aliases:           []string{"project"},
+		Short:             "List your projects, or show one",
+		Args:              cobra.MaximumNArgs(1),
+		ValidArgsFunction: a.completeProjects,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 {
+				return a.showProject(cmd.Context(), args[0])
+			}
 			client, err := a.client()
 			if err != nil {
 				return err
@@ -38,41 +37,35 @@ func (a *app) projectsList() *cobra.Command {
 	}
 }
 
-func (a *app) projectsGet() *cobra.Command {
-	return &cobra.Command{
-		Use:               "get [project]",
-		Short:             "Show a project (the selected one by default)",
-		Args:              cobra.MaximumNArgs(1),
-		ValidArgsFunction: a.completeProjects,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 1 {
-				a.project = args[0]
-			}
-			client, project, err := a.inProject(cmd.Context())
-			if err != nil {
-				return err
-			}
-			if a.json {
-				return output.JSON(a.out, project)
-			}
-			fields := [][2]string{{"Name", project.Name}, {"ID", project.ID}}
-			if project.PreviewBaseID != "" {
-				base, err := findEnvironment(cmd.Context(), client, project.ID, project.PreviewBaseID)
-				if err != nil {
-					return err
-				}
-				fields = append(fields, [2]string{"Previews copy", base.Name})
-			}
-			return output.Fields(a.out, fields...)
-		},
+func (a *app) showProject(ctx context.Context, ref string) error {
+	client, err := a.client()
+	if err != nil {
+		return err
 	}
+	project, err := findProject(ctx, client, ref)
+	if err != nil {
+		return err
+	}
+	if a.json {
+		return output.JSON(a.out, project)
+	}
+	fields := [][2]string{{"Name", project.Name}, {"ID", project.ID}}
+	if project.PreviewBaseID != "" {
+		base, err := findEnvironment(ctx, client, project.ID, project.PreviewBaseID)
+		if err != nil {
+			return err
+		}
+		fields = append(fields, [2]string{"Previews copy", base.Name})
+	}
+	return output.Fields(a.out, fields...)
 }
 
 func (a *app) projectsCreate() *cobra.Command {
 	return &cobra.Command{
-		Use:   "create <name>",
-		Short: "Create a project and print its ID",
-		Args:  cobra.ExactArgs(1),
+		Use:     "project <name>",
+		Aliases: []string{"projects"},
+		Short:   "Create a project and print its ID",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := requireName(args[0]); err != nil {
 				return err
@@ -92,14 +85,15 @@ func (a *app) projectsCreate() *cobra.Command {
 func (a *app) projectsEdit() *cobra.Command {
 	var name, previewsFrom string
 	cmd := &cobra.Command{
-		Use:   "edit <project>",
-		Short: "Rename a project, or choose which environment its previews copy",
+		Use:     "project <name>",
+		Aliases: []string{"projects"},
+		Short:   "Rename a project, or choose which environment its previews copy",
 		Long: `Rename a project, or choose which environment its pull request previews copy.
 
 Each open pull request gets its own copy of that environment, with empty
 databases. Secrets are copied too, so choose one whose keys are safe to use in
 previews. It's production unless you change it.`,
-		Example:           "  tysoncloud projects edit demo --name shop\n  tysoncloud projects edit demo --previews-from staging",
+		Example:           "  tysoncloud edit project demo --name shop\n  tysoncloud edit project demo --previews-from staging",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeProjects,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -153,7 +147,8 @@ previews. It's production unless you change it.`,
 func (a *app) projectsDelete() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:               "delete <project>",
+		Use:               "project <name>",
+		Aliases:           []string{"projects"},
 		Short:             "Delete a project and everything in it",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeProjects,
@@ -182,7 +177,8 @@ func (a *app) projectsDelete() *cobra.Command {
 
 func (a *app) projectsUse() *cobra.Command {
 	return &cobra.Command{
-		Use:               "use <project>",
+		Use:               "project <name>",
+		Aliases:           []string{"projects"},
 		Short:             "Set the default project",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeProjects,

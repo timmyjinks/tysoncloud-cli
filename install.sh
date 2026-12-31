@@ -91,7 +91,7 @@ main() {
 	elif [ "$found" != "$dir/tysoncloud" ]; then
 		echo "Another copy comes first on your PATH: $found"
 	fi
-	echo "Next, log in with: tysoncloud login"
+	echo "Next, log in with: tysoncloud auth login"
 }
 
 main

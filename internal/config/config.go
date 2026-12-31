@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-// Login settings ship in the binary so users only ever run `tysoncloud login`.
+// Login settings ship in the binary so users only ever run `tysoncloud auth login`.
 // The Clerk values are public identifiers, not secrets. The environment
 // variables below override them for development only.
 var (

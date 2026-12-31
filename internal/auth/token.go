@@ -9,7 +9,7 @@ import (
 	"golang.org/x/oauth2"
 )
 
-var errSessionEnded = errors.New("your login has expired; run `tysoncloud login`")
+var errSessionEnded = errors.New("your login has expired; run `tysoncloud auth login`")
 
 // StoredTokens supplies the logged-in user's access token, refreshing it when
 // needed.
@@ -73,7 +73,7 @@ func (t StoredTokens) refresh(ctx context.Context, needed func(Credentials) bool
 
 	renewed := credentials(tok, c.ClerkURL, c.ClientID)
 	if err := t.Store.Save(renewed); err != nil {
-		return "", fmt.Errorf("your login was renewed but couldn't be saved; run `tysoncloud login` again: %w", err)
+		return "", fmt.Errorf("your login was renewed but couldn't be saved; run `tysoncloud auth login` again: %w", err)
 	}
 	return renewed.AccessToken, nil
 }

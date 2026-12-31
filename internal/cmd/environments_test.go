@@ -26,7 +26,7 @@ func TestEnvironmentFlag(t *testing.T) {
 	image := func(args ...string) string {
 		t.Helper()
 		var s struct{ Image string }
-		if err := json.Unmarshal([]byte(first(h.ok(append([]string{"services", "get", "web", "--json"}, args...)...))), &s); err != nil {
+		if err := json.Unmarshal([]byte(first(h.ok(append([]string{"get", "service", "web", "--json"}, args...)...))), &s); err != nil {
 			t.Fatal(err)
 		}
 		return s.Image
@@ -43,29 +43,29 @@ func TestEnvironmentFlag(t *testing.T) {
 	}
 	t.Setenv(config.EnvEnvironment, "")
 
-	h.ok("services", "edit", "web", "--port", "81", "--environment", "staging")
+	h.ok("edit", "service", "web", "--port", "81", "--environment", "staging")
 	if p := h.lastWrite().Path; !strings.HasSuffix(p, copied) {
 		t.Errorf("edited %s", p)
 	}
 	h.stdin = "y\n"
-	if _, stderr := h.ok("services", "delete", "web", "--environment", "staging"); !strings.Contains(stderr, `in environment "staging"`) {
+	if _, stderr := h.ok("delete", "service", "web", "--environment", "staging"); !strings.Contains(stderr, `in environment "staging"`) {
 		t.Errorf("confirmation doesn't name the environment: %s", stderr)
 	}
 	if h.api.Get("services", production) == nil || h.api.Get("services", copied) != nil {
 		t.Error("deleted from the wrong environment")
 	}
-	h.fails(`no service named "web" in environment "staging"`, "services", "get", "web", "--environment", "staging")
-	h.fails(`no environment named "nope"`, "services", "list", "--environment", "nope")
-	h.fails("unknown flag", "projects", "list", "--environment", "staging")
+	h.fails(`no service named "web" in environment "staging"`, "get", "service", "web", "--environment", "staging")
+	h.fails(`no environment named "nope"`, "get", "services", "--environment", "nope")
+	h.fails("unknown flag", "get", "projects", "--environment", "staging")
 }
 
 func TestCreateInEnvironment(t *testing.T) {
 	h := newHarness(t)
 	staging, _ := h.environments()
 	for kind, args := range map[string][]string{
-		"services":        {"services", "create", "web", "--image", "nginx", "--port", "80"},
-		"github_services": {"github", "services", "create", "site", "--repo", "me/site", "--port", "80"},
-		"databases":       {"databases", "create", "main", "--storage", "5"},
+		"services":        {"create", "service", "web", "--image", "nginx", "--port", "80"},
+		"github_services": {"create", "github", "service", "site", "--repo", "me/site", "--port", "80"},
+		"databases":       {"create", "database", "main", "--storage", "5"},
 	} {
 		out, stderr := h.ok(append(args, "--environment", "staging")...)
 		if o := h.api.Get(kind, strings.TrimSpace(out)); o == nil || o["environment_id"] != staging {
@@ -75,7 +75,7 @@ func TestCreateInEnvironment(t *testing.T) {
 			t.Errorf("the logs hint is for production: %s", stderr)
 		}
 	}
-	h.ok("databases", "create", "main", "--storage", "5")
+	h.ok("create", "database", "main", "--storage", "5")
 	if _, sent := h.lastWrite().Body["environment_id"]; sent {
 		t.Error("sent an environment without --environment")
 	}
@@ -85,11 +85,11 @@ func TestEnvironmentsNotSupported(t *testing.T) {
 	h := newHarness(t)
 	h.web(nil)
 	h.api.NoEnvironments = true
-	h.ok("services", "get", "web")
+	h.ok("get", "service", "web")
 	// The API would ignore it and answer with production.
-	h.fails("doesn't support environments", "services", "list", "--environment", "staging")
-	h.fails("doesn't support environments", "environments", "list")
-	h.fails("doesn't support environments", "environments", "create", "staging")
+	h.fails("doesn't support environments", "get", "services", "--environment", "staging")
+	h.fails("doesn't support environments", "get", "environments")
+	h.fails("doesn't support environments", "create", "environment", "staging")
 }
 
 func TestEnvironments(t *testing.T) {
@@ -98,43 +98,43 @@ func TestEnvironments(t *testing.T) {
 	h.add("github_services", apitest.Object{"name": "site", "environment_id": preview, "status": "running", "public_domain": "tc-preview-1-pr-12.tysonjenkins.dev"})
 	site := h.add("github_services", apitest.Object{"name": "site", "status": "running"})
 
-	out, _ := h.ok("environments", "list")
+	out, _ := h.ok("get", "environments")
 	for _, want := range []string{"production  production", "staging     custom", "pr-12       preview"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("list is missing %q:\n%s", want, out)
 		}
 	}
-	out, _ = h.ok("environments", "get", "pr-12")
+	out, _ = h.ok("get", "environment", "pr-12")
 	if !strings.Contains(out, "#12") || !strings.Contains(out, "tc-preview-1-pr-12") || strings.Contains(out, site) {
 		t.Errorf("get:\n%s", out)
 	}
-	if out, _ := h.ok("environments", "get", "pr-12", "--json"); !strings.Contains(out, `"pr": 12`) || !strings.Contains(out, `"databases": []`) {
+	if out, _ := h.ok("get", "environment", "pr-12", "--json"); !strings.Contains(out, `"pr": 12`) || !strings.Contains(out, `"databases": []`) {
 		t.Errorf("get --json:\n%s", out)
 	}
 
-	out, stderr := h.ok("environments", "create", "qa", "--copy-from", "production", "--branch", "site=dev")
+	out, stderr := h.ok("create", "environment", "qa", "--copy-from", "production", "--branch", "site=dev")
 	if h.api.Get("environments", strings.TrimSpace(out)) == nil || !strings.Contains(stderr, "2 services and databases") {
 		t.Errorf("create: %q, %q", out, stderr)
 	}
 	if got := h.lastWrite().Body["branches"]; !reflect.DeepEqual(got, map[string]any{site: "dev"}) {
 		t.Errorf("sent branches %v", got)
 	}
-	h.fails("--copy-from", "environments", "create", "x", "--branch", "site=dev")
-	h.fails("SERVICE=BRANCH", "environments", "create", "x", "--copy-from", "production", "--branch", "site")
-	h.fails(`no GitHub service named "nope"`, "environments", "create", "x", "--copy-from", "production", "--branch", "nope=dev")
+	h.fails("--copy-from", "create", "environment", "x", "--branch", "site=dev")
+	h.fails("SERVICE=BRANCH", "create", "environment", "x", "--copy-from", "production", "--branch", "site")
+	h.fails(`no GitHub service named "nope"`, "create", "environment", "x", "--copy-from", "production", "--branch", "nope=dev")
 
-	h.ok("environments", "edit", "qa", "--name", "test")
-	h.ok("projects", "edit", "demo", "--previews-from", "test")
-	if out, _ := h.ok("projects", "get"); !strings.Contains(out, "demo") || !strings.Contains(out, "test") {
-		t.Errorf("projects get:\n%s", out)
+	h.ok("edit", "environment", "qa", "--name", "test")
+	h.ok("edit", "project", "demo", "--previews-from", "test")
+	if out, _ := h.ok("get", "project", "demo"); !strings.Contains(out, "demo") || !strings.Contains(out, "test") {
+		t.Errorf("get project:\n%s", out)
 	}
 	h.stdin = "n\n"
-	h.fails("will copy production instead", "environments", "delete", "test")
+	h.fails("will copy production instead", "delete", "environment", "test")
 	h.stdin = ""
-	h.fails("--yes", "environments", "delete", "test")
-	h.fails("together with its project", "environments", "delete", "production", "--yes")
-	h.ok("environments", "delete", "test", "--yes")
-	h.fails("no environment named", "environments", "get", "test")
+	h.fails("--yes", "delete", "environment", "test")
+	h.fails("together with its project", "delete", "environment", "production", "--yes")
+	h.ok("delete", "environment", "test", "--yes")
+	h.fails("no environment named", "get", "environment", "test")
 }
 
 func TestPromote(t *testing.T) {
@@ -149,7 +149,7 @@ func TestPromote(t *testing.T) {
 		{"key": "database:jobs", "type": "database", "name": "jobs", "action": "create"},
 		{"key": "database:web", "type": "database", "name": "web", "action": "unchanged"},
 	}}
-	promote := func(args ...string) []string { return append([]string{"environments", "promote", "staging"}, args...) }
+	promote := func(args ...string) []string { return append([]string{"promote", "environment", "staging"}, args...) }
 
 	_, stderr := h.ok(promote("--dry-run")...)
 	for _, want := range []string{"image: app:1 -> app:2", "doesn't have API_KEY", "Reconnect GitHub.", `"old" (only in production)`, "no data is copied", "nothing was changed"} {
@@ -204,13 +204,13 @@ func TestCompleteEnvironments(t *testing.T) {
 	staging, _ := h.environments()
 	h.add("databases", apitest.Object{"name": "copy", "environment_id": staging})
 	all := []string{"production", "staging", "pr-12"}
-	h.completes(noFiles, all, "environments", "get", "")
-	h.completes(noFiles, nil, "environments", "get", "staging", "")
-	h.completes(noFiles, all, "environments", "create", "x", "--copy-from", "")
-	h.completes(noFiles, all, "projects", "edit", "demo", "--previews-from", "")
+	h.completes(noFiles, all, "get", "environment", "")
+	h.completes(noFiles, nil, "get", "environment", "staging", "")
+	h.completes(noFiles, all, "create", "environment", "x", "--copy-from", "")
+	h.completes(noFiles, all, "edit", "project", "demo", "--previews-from", "")
 	h.api.Add("projects", apitest.Object{"name": "other"})
-	h.completes(noFiles, []string{"production"}, "projects", "edit", "other", "--previews-from", "")
-	h.completes(noFiles, []string{"staging"}, "services", "get", "web", "--environment", "s")
+	h.completes(noFiles, []string{"production"}, "edit", "project", "other", "--previews-from", "")
+	h.completes(noFiles, []string{"staging"}, "get", "service", "web", "--environment", "s")
 	h.completes(noFiles, []string{"staging"}, "config", "apply", "--environment", "s")
-	h.completes(noFiles, []string{"copy"}, "databases", "get", "--environment", "staging", "")
+	h.completes(noFiles, []string{"copy"}, "get", "database", "--environment", "staging", "")
 }

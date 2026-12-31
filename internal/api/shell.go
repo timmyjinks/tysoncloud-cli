@@ -32,7 +32,7 @@ const shellStderr = 2 // first byte of a message holding stderr; stdout is 1
 
 // ServiceShell runs a command in a service's container and returns its exit code.
 func (c *Client) ServiceShell(ctx context.Context, project, id string, opts ShellOptions) (int, error) {
-	return c.shell(ctx, path("projects", project, "services", id, "shell"), opts)
+	return c.shell(ctx, path("projects", project, "docker_services", id, "shell"), opts)
 }
 
 func (c *Client) GithubServiceShell(ctx context.Context, project, id string, opts ShellOptions) (int, error) {
