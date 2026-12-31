@@ -108,9 +108,6 @@ func (a *app) showDatabase(ctx context.Context, ref string, secrets bool) error 
 	if d.Status != "" {
 		fields = append(fields, [2]string{"Status", d.Status})
 	}
-	if d.StatusReason != "" {
-		fields = append(fields, [2]string{"Status detail", d.StatusReason})
-	}
 	fields = append(fields,
 		[2]string{"Engine", d.Engine}, [2]string{"Storage", gigabytes(d.StorageGB)},
 		[2]string{"Data size", usedSize(usage, usage.DataBytes)},

@@ -284,14 +284,14 @@ func TestDatabaseStatusAndLogs(t *testing.T) {
 		t.Errorf("get --json invented a status: %s", out)
 	}
 
-	db["status"], db["status_reason"] = "pending", "Setting up primary"
+	db["status"] = "pending"
 	if out, _ := h.ok("get", "databases"); !strings.Contains(out, "STATUS") || !strings.Contains(out, "pending") {
 		t.Errorf("list: %s", out)
 	}
-	if out, _ := h.ok("get", "database", "main"); !strings.Contains(out, "pending") || !strings.Contains(out, "Setting up primary") {
+	if out, _ := h.ok("get", "database", "main"); !strings.Contains(out, "pending") {
 		t.Errorf("get: %s", out)
 	}
-	if out, _ := h.ok("get", "database", "main", "--json"); !strings.Contains(out, `"status": "pending"`) || !strings.Contains(out, `"status_reason": "Setting up primary"`) {
+	if out, _ := h.ok("get", "database", "main", "--json"); !strings.Contains(out, `"status": "pending"`) {
 		t.Errorf("get --json: %s", out)
 	}
 

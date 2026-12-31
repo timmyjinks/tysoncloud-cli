@@ -135,10 +135,8 @@ type Database struct {
 	StorageGB      int               `json:"storage"`
 	InternalDomain string            `json:"internal_domain"`
 	Env            map[string]string `json:"env,omitempty"`
-	// Status and StatusReason are missing from older APIs.
-	Status       string    `json:"status,omitempty"`
-	StatusReason string    `json:"status_reason,omitempty"`
-	CreatedAt    time.Time `json:"created_at,omitzero"`
+	Status         string            `json:"status,omitempty"`
+	CreatedAt      time.Time         `json:"created_at,omitzero"`
 	// Usage is fetched separately, and only by `get database`.
 	Usage *DatabaseUsage `json:"usage,omitempty"`
 }
