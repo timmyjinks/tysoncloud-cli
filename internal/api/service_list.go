@@ -44,7 +44,6 @@ type ServiceItem struct {
 	Engine         string `json:"engine"`
 	StorageGB      int    `json:"storage"`
 	InternalDomain string `json:"internal_domain"`
-	StatusReason   string `json:"status_reason"`
 }
 
 func (i ServiceItem) Service() Service {
@@ -66,7 +65,7 @@ func (i ServiceItem) GithubService() GithubService {
 func (i ServiceItem) Database() Database {
 	return Database{
 		ID: i.ID, ProjectID: i.ProjectID, EnvironmentID: i.EnvironmentID, Name: i.Name, Engine: i.Engine, Port: i.Port,
-		StorageGB: i.StorageGB, InternalDomain: i.InternalDomain, Env: i.Env, Status: i.Status, StatusReason: i.StatusReason,
+		StorageGB: i.StorageGB, InternalDomain: i.InternalDomain, Env: i.Env, Status: i.Status,
 		CreatedAt: i.CreatedAt,
 	}
 }
